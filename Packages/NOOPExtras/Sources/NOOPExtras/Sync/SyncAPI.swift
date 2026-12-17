@@ -36,7 +36,7 @@ public enum SyncError: Error, Equatable, Sendable {
         case .unauthorized: return "The server rejected the device token."
         case .rejected(let m): return "The server rejected a record: \(m)"
         case .http(let c): return "Server error (HTTP \(c))."
-        case .localChanges: return "This phone has food log changes that haven't synced yet."
+        case .localChanges: return "This phone has log changes that haven't synced yet."
         case .invalidResponse: return "The server sent something unexpected."
         case .local(let m): return "Couldn't read data on this phone: \(m)"
         }
@@ -112,6 +112,29 @@ public struct SyncAPI: Sendable {
     public func getPhoto(id: String) async throws -> Data? {
         let (data, code) = try await send(request("photos/\(id)", method: "GET", timeout: 60), ok: [200, 404])
         return code == 200 ? data : nil
+    }
+
+    struct HealthRejection: Decodable, Error {
+        struct Detail: Decodable {
+            let id: String
+            let version: Int
+        }
+        let detail: Detail
+    }
+
+    func syncHealth(_ records: [HealthEntry]) async throws -> HealthReply {
+        let body = try ExtrasCodec.wireEncoder.encode(["records": records])
+        let (data, code) = try await send(request("health/sync", method: "POST", body: body,
+                                               contentType: "application/json", timeout: 60), ok: [200, 409])
+        if code == 409 {
+            if let rejection = try? JSONDecoder().decode(HealthRejection.self, from: data),
+               rejection.detail.version > 0, records.contains(where: { $0.id == rejection.detail.id }) {
+                throw rejection
+            }
+            throw SyncError.http(409)
+        }
+        do { return try ExtrasCodec.wireDecoder.decode(HealthReply.self, from: data) }
+        catch { throw SyncError.invalidResponse }
     }
 
     public func restore() async throws -> RestoreSnapshot {

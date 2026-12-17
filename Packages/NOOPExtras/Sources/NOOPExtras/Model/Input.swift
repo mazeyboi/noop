@@ -6,13 +6,13 @@ public enum NumberInput {
     /// "250", "12,5", " 7.25 " -> number; empty, negative or not a number -> nil.
     public static func parse(_ text: String) -> Double? {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: ",", with: ".")
-        guard !t.isEmpty, let v = Double(t), v.isFinite, v >= 0 else { return nil }
+        guard !t.isEmpty, let v = Double(t), (0...1_000_000).contains(v) else { return nil }
         return v
     }
 
     /// The text a field shows for a value: "" for 0, no trailing ".0", at most one decimal.
     public static func text(_ v: Double) -> String {
-        guard v != 0, v.isFinite else { return "" }
+        guard v != 0, v.isFinite, abs(v) < Double(Int.max) else { return "" }
         let r = (v * 10).rounded() / 10
         return r == r.rounded() ? String(Int(r)) : String(r)
     }

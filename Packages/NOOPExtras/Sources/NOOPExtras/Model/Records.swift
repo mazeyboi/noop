@@ -26,7 +26,7 @@ public enum EntryMethod: String, Codable, CaseIterable, Sendable {
 public enum EntryStatus: String, Codable, Sendable {
     /// Counted in the day's totals.
     case logged
-    /// A photo waiting for an AI estimate (no provider yet, offline, or a retryable error).
+    /// A photo waiting for an estimate or for the user to confirm it.
     case pending
     /// The AI refused, or the request can't succeed as it is; needs a tap to retry or manual entry.
     case failed
@@ -90,6 +90,37 @@ public struct EntryItem: Codable, Equatable, Hashable, Identifiable, Sendable {
         foodId = try c.decodeIfPresent(String.self, forKey: .foodId)
     }
 
+    /// Broad input limits for a single portion, including zero-calorie drinks.
+    public var isValidPortion: Bool {
+        let n = nutrients
+        guard !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              [n.kcal, n.proteinG, n.carbsG, n.fatG, n.fiberG, n.sugarG, n.saltG, n.caffeineMg, n.alcoholG]
+                .allSatisfy({ (0...100_000).contains($0) }) else { return false }
+        guard let grams else { return n != .zero }
+        // Allow a little rounding on item weights and independently rounded macros.
+        return grams > 0 && grams <= 10_000 && n.kcal <= 10 * grams + 2
+            && n.proteinG + n.carbsG + n.fatG + n.alcoholG <= grams + 2
+            && n.fiberG <= grams + 2
+    }
+
+    /// The wearer selects the matching product. Never infer a brand from an image.
+    public func usingFood(_ food: Food) -> EntryItem? {
+        guard let grams else { return nil }
+        var matched = food.item(grams: grams)
+        matched.id = id
+        matched.name = food.displayName
+        return matched.isValidPortion ? matched : nil
+    }
+
+    /// Use the original portion as the scale reference so changing grams adjusts every nutrient.
+    public func portion(grams newWeight: Double) -> EntryItem? {
+        guard let grams, grams > 0 else { return nil }
+        var result = self
+        result.grams = newWeight
+        result.nutrients = nutrients.scaled(by: newWeight / grams)
+        return result.isValidPortion ? result : nil
+    }
+
     public static func total(_ items: [EntryItem]) -> Nutrients { items.reduce(.zero) { $0 + $1.nutrients } }
 }
 
@@ -115,7 +146,11 @@ public struct FoodEntry: Codable, Equatable, Identifiable, Sendable {
     public var updatedAt: Date
     public var deleted: Bool
 
-    /// Always the sum of the items.
+    /// Keep the existing wire status for both offline photos and reviewable drafts.
+    public var needsReview: Bool { !deleted && status == .pending && aiOriginal != nil }
+    var needsEstimate: Bool { !deleted && status == .pending && aiOriginal == nil }
+
+    /// Always the sum of the items, including draft amounts shown in the editor.
     public var totals: Nutrients { EntryItem.total(items) }
 
     public static func new(id: String = UUID().uuidString, at: Date, meal: MealType, method: EntryMethod,

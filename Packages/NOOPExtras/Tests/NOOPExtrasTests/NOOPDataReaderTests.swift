@@ -157,3 +157,24 @@ final class NOOPDataReaderTests: XCTestCase {
         XCTAssertNotNil(water[0].data["at"]?.stringValue.flatMap(ExtrasCodec.parseWireDate))
     }
 }
+
+extension NOOPDataReaderTests {
+    func testOxygenEstimateNeedsOptInAndSameDeviceAndNight() async throws {
+        try await makeFixture("""
+        INSERT INTO dailyMetric (deviceId,day,totalSleepMin) VALUES
+          ('strap-noop','2026-12-01',400),('strap-noop','2026-12-02',390),('strap-noop','2026-12-03',390);
+        INSERT INTO metricSeries (deviceId,day,key,value) VALUES
+          ('strap-noop','2026-12-01','spo2_candidate',95),
+          ('other-noop','2026-12-02','spo2_candidate',99),
+          ('strap-noop','2026-12-03','spo2_candidate',130);
+        """)
+        let r = reader()
+        XCTAssertTrue(try XCTUnwrap(r.records(kind: .daily_metrics)).allSatisfy { $0.data["spo2Estimate"] == nil })
+        defaults.set(true, forKey: "noopSpo2CandidateDisplay")
+        let rows = try XCTUnwrap(r.records(kind: .daily_metrics))
+        XCTAssertEqual(rows.map { $0.data["spo2Estimate"] }, [.number(95), nil, nil])
+        XCTAssertNil(rows[0].data["spo2Pct"]?.doubleValue)
+        defaults.set(false, forKey: "noopSpo2CandidateDisplay")
+        XCTAssertNil(try r.records(kind: .daily_metrics)?.first?.data["spo2Estimate"])
+    }
+}

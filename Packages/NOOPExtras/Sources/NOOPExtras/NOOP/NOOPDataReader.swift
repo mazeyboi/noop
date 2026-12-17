@@ -97,10 +97,14 @@ public final class NOOPDataReader: NOOPRecordSource, @unchecked Sendable {
             }
         case .daily_metrics:
             return try read([]) { db in
-                try Row.fetchAll(db, sql: "SELECT * FROM dailyMetric ORDER BY day").map { row in
+                // Optional display-only data. Keep the upstream table and spo2Pct untouched.
+                let estimates = defaults.bool(forKey: "noopSpo2CandidateDisplay")
+                    ? oxygenEstimates(db) : [:]
+                return try Row.fetchAll(db, sql: "SELECT * FROM dailyMetric ORDER BY day").map { row in
                     let dev: String = row["deviceId"], day: String = row["day"]
                     var d = Self.data(from: row)
                     d["device_id"] = .string(dev)
+                    if let estimate = estimates[dev]?[day] { d["spo2Estimate"] = .number(estimate) }
                     return SyncRecord(id: "\(dev)|\(day)", updatedAt: now, deleted: false, data: d)
                 }
             }
@@ -130,6 +134,23 @@ public final class NOOPDataReader: NOOPRecordSource, @unchecked Sendable {
         default:
             return []
         }
+    }
+
+    // The nightly series is keyed by the computed device ID, just like its dailyMetric.
+    // A changed optional schema must not interrupt the main pulse and sleep export.
+    private func oxygenEstimates(_ db: Database) -> [String: [String: Double]] {
+        var result: [String: [String: Double]] = [:]
+        let sql = """
+            SELECT deviceId, day, value FROM metricSeries
+            WHERE key = 'spo2_candidate' AND typeof(value) IN ('integer','real') AND value BETWEEN 70 AND 100
+            """
+        guard let rows = try? Row.fetchAll(db, sql: sql) else { return [:] }
+        for row in rows {
+            guard let device: String = row["deviceId"], let day: String = row["day"],
+                  let value: Double = row["value"] else { continue }
+            result[device, default: [:]][day] = value
+        }
+        return result
     }
 
     /// NOOP's caffeine log (UserDefaults `caffeine.intakes`, JSON of `CaffeineIntake`, dates as seconds

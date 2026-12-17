@@ -58,19 +58,124 @@ final class EstimationQueueTests: XCTestCase {
         XCTAssertEqual(after.attempts, 0)
     }
 
-    func test_success_logs_entry_with_provenance() async throws {
+    func test_success_keeps_estimate_for_review_with_provenance() async throws {
         let e = try pendingPhoto()
         let p = StubProvider([.success(est)])
         let n = await queue(p).runPending()
         XCTAssertEqual(n, 1)
         let after = try XCTUnwrap(store.entry(id: e.id))
-        XCTAssertEqual(after.status, .logged)
+        XCTAssertEqual(after.status, .pending)
         XCTAssertEqual(after.totals.kcal, 520)
         XCTAssertEqual(after.aiOriginal, est)
         XCTAssertEqual(after.aiProvider, "anthropic")
         XCTAssertEqual(after.aiModel, "stub-model")
         XCTAssertEqual(after.method, .photo_ai)
         XCTAssertEqual(after.photoId, e.photoId)
+    }
+
+    func test_estimate_survives_restore_without_counting_copying_or_retrying() async throws {
+        let e = try pendingPhoto()
+        let p = StubProvider([.success(est), .success(est)])
+        await queue(p).runPending()
+        let records = try store.dirty(kind: .food_entries)
+        let record = try XCTUnwrap(records.first)
+        XCTAssertEqual(record.data["status"], .string("pending"))
+        XCTAssertEqual(record.data["totals"], .object(try ExtrasCodec.data(Nutrients.zero)))
+        try store.markSynced(kind: .food_entries, records: records)
+        try store.replaceAll(fromRestore: RestoreSnapshot(foods: [], meals: [], targets: [], entries: records))
+        let restored = try XCTUnwrap(store.entry(id: e.id))
+        XCTAssertEqual(restored.aiOriginal, est)
+        XCTAssertEqual(restored.totals.kcal, 520)
+        XCTAssertEqual(try store.dayTotals(on: e.at), DayTotals(logged: .zero, pendingCount: 1))
+        XCTAssertTrue(try store.copyMeal(from: e.at, meal: .dinner, to: e.at).isEmpty)
+        XCTAssertTrue(try store.pendingEntries().isEmpty)
+        await queue(p).runPending()
+        await queue(p).estimate(entryId: e.id)
+        XCTAssertEqual(p.calls, 1)
+    }
+
+    func test_confirmation_is_required_even_for_high_confidence_and_cannot_repeat() async throws {
+        let e = try pendingPhoto()
+        var high = est
+        high.confidence = .high
+        let p = StubProvider([.success(high)])
+        await queue(p).runPending()
+        let draft = try XCTUnwrap(store.entry(id: e.id))
+        XCTAssertTrue(draft.needsReview)
+        XCTAssertEqual(try store.dayTotals(on: e.at).logged, .zero)
+        XCTAssertTrue(try store.confirmPhoto(draft))
+        XCTAssertFalse(try store.confirmPhoto(draft))
+        try queue(p).retry(entryId: e.id)
+        let logged = try XCTUnwrap(store.entry(id: e.id))
+        XCTAssertFalse(logged.edited)
+        XCTAssertEqual(logged.status, .logged)
+        XCTAssertEqual(try store.dayTotals(on: e.at).logged.kcal, 520)
+        let record = try XCTUnwrap(store.dirty(kind: .food_entries).first)
+        XCTAssertEqual(record.data["totals"], .object(try ExtrasCodec.data(high.totals)))
+    }
+
+    func test_adjusted_portion_keeps_original_estimate_and_logs_only_confirmed_amount() async throws {
+        let e = try pendingPhoto()
+        await queue(StubProvider([.success(est)])).runPending()
+        var draft = try XCTUnwrap(store.entry(id: e.id))
+        draft.items[0] = try XCTUnwrap(draft.items[0].portion(grams: 150))
+        XCTAssertTrue(try store.confirmPhoto(draft))
+        let logged = try XCTUnwrap(store.entry(id: e.id))
+        XCTAssertEqual(logged.aiOriginal, est)
+        XCTAssertTrue(logged.edited)
+        XCTAssertEqual(try store.dayTotals(on: e.at).logged, Nutrients(kcal: 260, proteinG: 9))
+    }
+
+    func test_manual_fallback_requires_real_items_and_beats_late_result() async throws {
+        var draft = try pendingPhoto()
+        XCTAssertFalse(try store.confirmPhoto(draft))
+        draft.items = [EntryItem(name: "Soup", grams: nil, nutrients: Nutrients(kcal: -5))]
+        XCTAssertFalse(try store.confirmPhoto(draft))
+        draft.items[0].nutrients.kcal = 300
+        let p = StubProvider([.success(est)])
+        p.onCall = { _ in XCTAssertEqual(try? self.store.confirmPhoto(draft), true) }
+        await queue(p).runPending()
+        let logged = try XCTUnwrap(store.entry(id: draft.id))
+        XCTAssertEqual(logged.items, draft.items)
+        XCTAssertEqual(try store.dayTotals(on: draft.at).logged.kcal, 300)
+    }
+
+    func test_discard_during_estimation_is_final() async throws {
+        let e = try pendingPhoto()
+        let p = StubProvider([.success(est)])
+        p.onCall = { _ in try? self.store.deleteEntry(id: e.id) }
+        let count = await queue(p).runPending()
+        XCTAssertEqual(count, 0)
+        try queue(p).retry(entryId: e.id)
+        XCTAssertTrue(try store.entries(on: e.at).isEmpty)
+        XCTAssertTrue(try store.pendingEntries().isEmpty)
+    }
+
+    func test_discard_stops_malformed_retry_and_later_queued_photo() async throws {
+        let first = try pendingPhoto()
+        let second = try pendingPhoto()
+        let p = StubProvider([.failure(.malformed("bad JSON")), .success(est), .success(est)])
+        p.onCall = { _ in
+            try? self.store.deleteEntry(id: first.id)
+            try? self.store.deleteEntry(id: second.id)
+        }
+        await queue(p).runPending()
+        XCTAssertEqual(p.calls, 1)
+        XCTAssertTrue(try store.entries(on: first.at).isEmpty)
+    }
+
+    func test_manual_fallback_on_refusal_clears_error_and_stays_logged() async throws {
+        let e = try pendingPhoto()
+        let p = StubProvider([.failure(.refused("No food found"))])
+        await queue(p).runPending()
+        var draft = try XCTUnwrap(store.entry(id: e.id))
+        XCTAssertEqual(draft.status, .failed)
+        draft.items = [EntryItem(name: "Sandwich", grams: nil, nutrients: Nutrients(kcal: 350))]
+        XCTAssertTrue(try store.confirmPhoto(draft))
+        let logged = try XCTUnwrap(store.entry(id: e.id))
+        XCTAssertNil(logged.error)
+        XCTAssertEqual(logged.status, .logged)
+        XCTAssertEqual(try store.dayTotals(on: e.at).logged.kcal, 350)
     }
 
     func test_malformed_retried_once_then_pending() async throws {
@@ -89,7 +194,7 @@ final class EstimationQueueTests: XCTestCase {
         let p = StubProvider([.failure(.malformed("x")), .success(est)])
         let ran = await queue(p).runPending()
         XCTAssertEqual(ran, 1)
-        XCTAssertEqual(try store.entry(id: e.id)?.status, .logged)
+        XCTAssertEqual(try store.entry(id: e.id)?.status, .pending)
     }
 
     func test_rate_limited_stays_pending() async throws {

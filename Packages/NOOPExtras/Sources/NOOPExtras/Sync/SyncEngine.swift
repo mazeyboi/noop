@@ -17,6 +17,8 @@ public protocol NOOPRecordSource: Sendable {
 public struct SyncReport: Equatable, Sendable {
     public var sent: [SyncKind: Int] = [:]
     public var photos = 0
+    public var healthSent = 0
+    public var healthError: SyncError?
     public var quarantined = 0
     public var error: SyncError?
     public var skipped = false
@@ -96,7 +98,55 @@ public final class SyncEngine: @unchecked Sendable {
             // a database error (most likely NOOP's schema changed under NOOPDataReader)
             report.error = .local(String(describing: error))
         }
+        // A newly incompatible NOOP schema or failed photo cannot block dose sync.
+        do {
+            let pending = try store.dirtyHealth(readyOnly: true)
+            var offset = 0
+            var rejected = 0
+            repeat {
+                let end = min(offset + Self.batchSize, pending.count)
+                let chunk = Array(pending[offset..<end])
+                try await sendHealth(chunk, api: api, report: &report, rejected: &rejected)
+                offset = end
+            } while offset < pending.count
+        } catch let error as SyncError {
+            report.healthError = error
+        } catch {
+            report.healthError = .local(error.localizedDescription)
+        }
         return report
+    }
+
+    // A 409 rolls back that whole chunk. Retry the other records without changing any versions.
+    private func sendHealth(_ chunk: [HealthEntry], api: SyncAPI, report: inout SyncReport,
+                            rejected: inout Int) async throws {
+        do {
+            let reply = try await api.syncHealth(chunk)
+            try store.acceptHealth(reply, sent: chunk)
+            report.healthSent += chunk.count
+        } catch let error as SyncAPI.HealthRejection {
+            guard let stale = chunk.first(where: { $0.id == error.detail.id }) else { throw SyncError.invalidResponse }
+            try store.rejectHealth(stale, version: error.detail.version)
+            report.healthError = .http(409)
+            rejected += 1
+            if chunk.count > 1, rejected <= Self.maxQuarantinePerSend {
+                try await sendHealth(chunk.filter { $0.id != stale.id }, api: api, report: &report, rejected: &rejected)
+            }
+        } catch let error as SyncError {
+            switch error {
+            case .http(409), .rejected: break
+            default: throw error
+            }
+            report.healthError = error
+            if chunk.count == 1 {
+                if error == .http(409) { try store.rejectHealth(chunk[0], version: 0) }
+                rejected += 1
+            } else if chunk.count > 1, rejected <= Self.maxQuarantinePerSend {
+                let mid = chunk.count / 2
+                try await sendHealth(Array(chunk[..<mid]), api: api, report: &report, rejected: &rejected)
+                try await sendHealth(Array(chunk[mid...]), api: api, report: &report, rejected: &rejected)
+            }
+        }
     }
 
     /// Sends records in batches of 5000. A 422 batch is split in halves until the bad record is alone;
@@ -271,7 +321,7 @@ public final class SyncEngine: @unchecked Sendable {
         guard let api else { throw SyncError.notConfigured }
         if !force, try store.hasUnsyncedChanges() { throw SyncError.localChanges }
         let snap = try await api.restore()
-        try store.replaceAll(fromRestore: snap)
+        try store.replaceAll(fromRestore: snap, force: force)
         for p in snap.photos {
             try? store.addPhotoRecord(id: p.id, uploaded: true)
             // best effort: a photo that fails to download only loses its thumbnail
@@ -279,7 +329,7 @@ public final class SyncEngine: @unchecked Sendable {
                 try? photos.write(id: p.id, jpeg: jpeg)
             }
         }
-        return snap.foods.count + snap.meals.count + snap.targets.count + snap.entries.count
+        return snap.foods.count + snap.meals.count + snap.targets.count + snap.entries.count + (snap.healthEntries?.count ?? 0)
     }
 }
 

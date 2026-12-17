@@ -116,13 +116,19 @@ public final class ExtrasApp: ObservableObject {
 
     /// Sends this phone's unsynced changes first, so restoring never throws away a meal.
     func restore() async -> String {
+        guard ready, !syncing else { return "Wait for the current sync to finish." }
         await sync(force: true)
+        if let error = lastSync?.error {
+            return "Sync failed. Nothing was replaced. \(error.message)"
+        }
+        syncing = true
+        defer { syncing = false }
         do {
             let n = try await engine().restore(force: false)
             reload()
             return "Restored \(n) records from the server."
         } catch SyncError.localChanges {
-            let why = lastSync?.error?.message ?? ""
+            let why = (lastSync?.error ?? lastSync?.healthError)?.message ?? ""
             return "Couldn't send this phone's unsynced changes first, so nothing was replaced. \(why)"
         } catch let e as SyncError {
             return e.message

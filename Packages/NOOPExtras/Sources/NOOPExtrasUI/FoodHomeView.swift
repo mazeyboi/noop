@@ -13,11 +13,11 @@ public struct ExtrasMoreRow: View {
                 .background(StrandPalette.surfaceBase.ignoresSafeArea())
         } label: {
             HStack(spacing: 14) {
-                Image(systemName: "fork.knife")
+                Image(systemName: "list.bullet.clipboard")
                     .font(.system(size: 17, weight: .regular))
                     .foregroundStyle(StrandPalette.accent)
                     .frame(width: 26, alignment: .center)
-                Text("Food")
+                Text("Daily log")
                     .font(StrandFont.body)
                     .foregroundStyle(StrandPalette.textPrimary)
                 Spacer(minLength: 8)
@@ -46,7 +46,7 @@ public struct ExtrasFoodTab: View {
             FoodHomeView()
                 .background(StrandPalette.surfaceBase.ignoresSafeArea())
         }
-        .tabItem { Label("Food", systemImage: "fork.knife") }
+        .tabItem { Label("Log", systemImage: "list.bullet.clipboard") }
     }
 }
 
@@ -81,7 +81,7 @@ public struct FoodHomeView: View {
                 content
             }
         }
-        .navigationTitle("Food")
+        .navigationTitle("Daily log")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
@@ -113,7 +113,14 @@ public struct FoodHomeView: View {
 
     var content: some View {
         List {
-            Section { dayBar }
+            Section {
+                dayBar
+                NavigationLink {
+                    HealthLogView()
+                } label: {
+                    Label("Medicine, weight & notes", systemImage: "heart.text.square")
+                }
+            }
             Section { TotalsCard(totals: app.totals, targets: app.targets) }
             if let banner = app.banner {
                 Section {
@@ -244,7 +251,7 @@ struct TotalsCard: View {
                     .font(StrandFont.caption).foregroundStyle(StrandPalette.textSecondary)
             }
             if totals.pendingCount > 0 {
-                Label("\(totals.pendingCount) photo\(totals.pendingCount == 1 ? "" : "s") not counted yet (waiting for an estimate, or tap to fix)",
+                Label("\(totals.pendingCount) photo\(totals.pendingCount == 1 ? "" : "s") awaiting review or estimation",
                       systemImage: "hourglass")
                     .font(StrandFont.caption).foregroundStyle(StrandPalette.statusWarning)
             }
@@ -295,7 +302,11 @@ struct EntryRow: View {
 
     var subtitle: String {
         switch entry.status {
-        case .pending: return entry.error ?? "Waiting for an estimate"
+        case .pending:
+            if entry.needsReview {
+                return entry.confidence == .low ? "Review estimate · low confidence" : "Review estimate to log"
+            }
+            return entry.error ?? "Waiting for an estimate"
         case .failed: return entry.error ?? "Couldn't estimate. Tap to retry or enter it manually."
         case .logged:
             var parts = [entry.at.formatted(date: .omitted, time: .shortened)]
@@ -308,7 +319,7 @@ struct EntryRow: View {
     var subtitleColor: Color {
         switch entry.status {
         case .logged: return entry.confidence == .low && !entry.edited ? StrandPalette.statusWarning : StrandPalette.textSecondary
-        case .pending: return StrandPalette.textSecondary
+        case .pending: return entry.needsReview ? StrandPalette.statusWarning : StrandPalette.textSecondary
         case .failed: return StrandPalette.statusCritical
         }
     }
@@ -329,7 +340,8 @@ struct SyncStatusRow: View {
         let last = app.lastSyncSuccess.map { "Last synced \($0.formatted(.relative(presentation: .named)))." }
         guard let r = app.lastSync else { return last ?? "Syncs to the health server on your home Wi-Fi." }
         if let e = r.error { return [e.message, last].compactMap { $0 }.joined(separator: " ") }
-        let n = r.sent.values.reduce(0, +)
+        if let e = r.healthError { return "Health log not synced. " + e.message }
+        let n = r.sent.values.reduce(0, +) + r.healthSent
         return "Synced \(n) record\(n == 1 ? "" : "s")\(r.photos > 0 ? ", \(r.photos) photos" : "")"
             + (r.quarantined > 0 ? ", \(r.quarantined) rejected (see settings)" : "")
     }

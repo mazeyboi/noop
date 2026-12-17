@@ -52,7 +52,7 @@ extension ExtrasStore {
     }
 }
 
-/// Turns pending photo entries into logged entries, whenever a provider is set up and the phone is online.
+/// Prepare photo estimates for review when a provider is configured and the phone is online.
 public final class EstimationQueue: @unchecked Sendable {
     /// After this many retryable failures an entry waits for a tap on "retry".
     public static let maxAttempts = 8
@@ -84,9 +84,8 @@ public final class EstimationQueue: @unchecked Sendable {
 
         guard let provider = provider() else {
             let pending = (try? store.pendingEntries().filter { $0.attempts < Self.maxAttempts }) ?? []
-            for var e in pending where e.error != ProviderError.notConfigured.message {
-                e.error = ProviderError.notConfigured.message
-                try? store.save(e)
+            for e in pending where e.error != ProviderError.notConfigured.message {
+                updateWaiting(e.id) { $0.error = ProviderError.notConfigured.message }
             }
             return 0
         }
@@ -113,11 +112,9 @@ public final class EstimationQueue: @unchecked Sendable {
     /// Estimates one entry now (a photo just taken), whether or not a backlog pass is running.
     @discardableResult
     public func estimate(entryId: String) async -> Bool {
-        guard let e = try? store.entry(id: entryId), !e.deleted, e.status == .pending else { return false }
+        guard let e = try? store.entry(id: entryId), e.needsEstimate else { return false }
         guard let provider = provider() else {
-            var f = e
-            f.error = ProviderError.notConfigured.message
-            try? store.save(f)
+            updateWaiting(e.id) { $0.error = ProviderError.notConfigured.message }
             return false
         }
         guard claim(entryId) else { return false }
@@ -125,12 +122,21 @@ public final class EstimationQueue: @unchecked Sendable {
         return await process(e, provider) == .estimated
     }
 
-    private func process(_ e: FoodEntry, _ provider: FoodVisionProvider) async -> Outcome {
+    private func updateWaiting(_ id: String, change: (inout FoodEntry) -> Void) {
+        _ = try? store.updateEntry(id: id) { e in
+            guard e.needsEstimate else { return false }
+            change(&e)
+            return true
+        }
+    }
+
+    private func process(_ queued: FoodEntry, _ provider: FoodVisionProvider) async -> Outcome {
+        // A queued row may have been discarded or confirmed while an earlier request ran.
+        guard let e = try? store.entry(id: queued.id), e.needsEstimate else { return .other }
         guard let image = e.photoId.flatMap(photos.data(id:)) else {
-            if var f = try? store.entry(id: e.id), !f.deleted, f.status == .pending {
-                f.status = .failed
-                f.error = "The photo is missing. Enter this meal manually."
-                try? store.save(f)
+            updateWaiting(e.id) {
+                $0.status = .failed
+                $0.error = "The photo is missing. Enter this meal manually."
             }
             return .other
         }
@@ -140,21 +146,25 @@ public final class EstimationQueue: @unchecked Sendable {
             do {
                 est = try await provider.estimate(req)
             } catch ProviderError.malformed {
+                guard (try? store.entry(id: e.id))?.needsEstimate == true else { return .other }
                 est = try await provider.estimate(req) // one immediate retry
             }
             return (try? store.applyEstimate(est, to: e.id, provider: provider.kind.rawValue, model: provider.model)) != nil
                 ? .estimated : .other
         } catch let err as ProviderError {
-            guard var f = try? store.entry(id: e.id), !f.deleted, f.status == .pending else { return .other }
-            f.error = err.message
             let noSignal = err == .offline || err == .timeout
-            if err.isRetryable {
-                // Being offline is not the photo's fault: only real failures use up the retry budget.
-                if !noSignal { f.attempts += 1 }
-            } else {
-                f.status = .failed
+            updateWaiting(e.id) { f in
+                f.error = err.message
+                if err.isRetryable {
+                    // Being offline is not the photo's fault.
+                    if !noSignal { f.attempts += 1 }
+                    if f.attempts >= Self.maxAttempts {
+                        f.error = "Automatic retries paused. Retry or enter the meal manually."
+                    }
+                } else {
+                    f.status = .failed
+                }
             }
-            try? store.save(f)
             return noSignal ? .stop : .other
         } catch {
             return .other
@@ -163,10 +173,12 @@ public final class EstimationQueue: @unchecked Sendable {
 
     /// "Tap to retry": back to pending with a fresh attempt budget.
     public func retry(entryId: String) throws {
-        guard var e = try store.entry(id: entryId) else { return }
-        e.status = .pending
-        e.attempts = 0
-        e.error = nil
-        try store.save(e)
+        try store.updateEntry(id: entryId) { e in
+            guard e.status == .failed || e.needsEstimate else { return false }
+            e.status = .pending
+            e.attempts = 0
+            e.error = nil
+            return true
+        }
     }
 }

@@ -15,6 +15,13 @@ struct FoodSearchView: View {
     @State private var picked: Food?
     @State private var custom = false
 
+    private let select: ((Food) -> Void)?
+
+    init(query: String = "", select: ((Food) -> Void)? = nil) {
+        self.select = select
+        _query = State(initialValue: query)
+    }
+
     var local: [Food] { GenericFoods.shared.search(query) }
     var mine: [Food] {
         let fav = (try? app.store.favourites()) ?? []
@@ -41,7 +48,9 @@ struct FoodSearchView: View {
                     ForEach(online) { row($0) }
                 }
             }
-            Section { Button("Create a custom food") { custom = true } }
+            if select == nil {
+                Section { Button("Create a custom food") { custom = true } }
+            }
         }
         .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "oats, chicken breast, skyr…")
         .onChange(of: query) { _, _ in online = []; onlineState = "" }
@@ -53,7 +62,10 @@ struct FoodSearchView: View {
     }
 
     func row(_ f: Food) -> some View {
-        Button { picked = f } label: {
+        Button {
+            if let select { select(f); dismiss() }
+            else { picked = f }
+        } label: {
             VStack(alignment: .leading, spacing: 2) {
                 Text(f.displayName).font(StrandFont.body).foregroundStyle(StrandPalette.textPrimary).lineLimit(2)
                 Text("\(Int(f.per100.kcal.rounded())) kcal / 100 g" + (f.favourite ? " · ★" : ""))

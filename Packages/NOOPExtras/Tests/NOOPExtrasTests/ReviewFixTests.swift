@@ -205,7 +205,7 @@ final class QueueReviewFixTests: XCTestCase {
         let q = EstimationQueue(store: store, photos: photos, provider: { StubProvider([.success(self.est)]) })
         let ok = await q.estimate(entryId: fresh.id)
         XCTAssertTrue(ok)
-        XCTAssertEqual(try store.entry(id: fresh.id)?.status, .logged)
+        XCTAssertEqual(try store.entry(id: fresh.id)?.status, .pending)
         XCTAssertEqual(try store.pendingEntries().count, 1)
     }
 

@@ -58,7 +58,7 @@ struct ExtrasSettingsView: View {
                 Button("Save and test connection") { Task { await saveServer() } }
                 if !serverStatus.isEmpty { Text(serverStatus).font(StrandFont.caption) }
                 SyncStatusRow()
-                Button("Restore food log from server…", role: .destructive) { confirmRestore = true }
+                Button("Restore food and health logs…", role: .destructive) { confirmRestore = true }
             } header: {
                 Text("Health server")
             } footer: {
@@ -129,7 +129,7 @@ struct ExtrasSettingsView: View {
             quarantined = (try? app.store.quarantined()) ?? []
             drinks = Drinks.load(store: app.store)
         }
-        .confirmationDialog("Replace this phone's food log with the server's copy?", isPresented: $confirmRestore, titleVisibility: .visible) {
+        .confirmationDialog("Replace the food log and merge health records from Soma?", isPresented: $confirmRestore, titleVisibility: .visible) {
             Button("Restore from server", role: .destructive) { Task { serverStatus = await app.restore() } }
         } message: {
             Text("For a new or reset phone. This phone's unsynced changes are sent to the server first; if that fails, nothing is replaced.")

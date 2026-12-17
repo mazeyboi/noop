@@ -84,6 +84,29 @@ public enum ExtrasDatabase {
                 t.column("value", .text).notNull()
             }
         }
+        m.registerMigration("v2-health") { db in
+            try db.create(table: "healthEntry") { t in
+                t.column("id", .text).primaryKey()
+                t.column("at", .double).notNull()
+                t.column("version", .integer).notNull()
+                t.column("dirty", .boolean).notNull().indexed()
+                t.column("json", .blob).notNull()
+            }
+            try db.create(table: "healthFix") { t in
+                t.column("id", .text).primaryKey()
+                t.column("at", .double)
+                t.column("json", .blob).notNull()
+            }
+            try db.create(table: "healthList") { t in
+                t.column("products", .blob).notNull()
+                t.column("refreshedAt", .double).notNull()
+            }
+        }
+        m.registerMigration("v3-health-conflicts") { db in
+            try db.alter(table: "healthEntry") { t in
+                t.add(column: "rejectedVersion", .integer)
+            }
+        }
         return m
     }
 }

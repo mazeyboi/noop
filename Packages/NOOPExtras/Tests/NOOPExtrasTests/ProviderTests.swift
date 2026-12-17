@@ -162,23 +162,45 @@ final class ProviderTests: XCTestCase {
         let text = """
         Here you go:
         ```json
-        {"items":[{"name":"Pasta","grams":250,"kcal":400,"protein_g":14,"carbs_g":null,"fat_g":"9"},
-                  {"name":"Parmesan","grams":10,"kcal":40}],
+        {"items":[{"name":"Pasta","grams":250,"kcal":400,"protein_g":14,"carbs_g":66,"fat_g":"9"},
+                  {"name":"Parmesan","grams":10,"kcal":40,"protein_g":4,"carbs_g":0,"fat_g":3}],
          "total":{"kcal":9999},"confidence":"HIGH","note":null}
         ```
         """
         let est = try FoodEstimate.parse(text)
         XCTAssertEqual(est.totals.kcal, 440)
-        XCTAssertEqual(est.items[0].carbsG, 0)
+        XCTAssertEqual(est.items[0].carbsG, 66)
         XCTAssertEqual(est.items[0].fatG, 9)
         XCTAssertEqual(est.confidence, .high)
         XCTAssertEqual(est.note, "")
     }
 
     func test_parse_camel_case_and_unknown_confidence() throws {
-        let est = try FoodEstimate.parse(#"{"items":[{"name":"Apple","grams":150,"kcal":78,"proteinG":0.4}],"confidence":"unsure","note":"ok"}"#)
+        let est = try FoodEstimate.parse(#"{"items":[{"name":"Apple","grams":150,"kcal":78,"proteinG":0.4,"carbsG":19,"fatG":0}],"confidence":"unsure","note":"ok"}"#)
         XCTAssertEqual(est.items[0].proteinG, 0.4)
         XCTAssertEqual(est.confidence, .low)
+    }
+
+    func test_invalid_item_rejects_the_whole_estimate_instead_of_silently_counting_part() throws {
+        let good: [String: Any] = ["name": "Soup", "grams": 250, "kcal": 160,
+                                   "protein_g": 8, "carbs_g": 14, "fat_g": 8]
+        for (key, value): (String, Any?) in [
+            ("name", " "), ("grams", 0), ("grams", 1e100), ("kcal", -1), ("kcal", "nan"),
+            ("kcal", "inf"), ("kcal", true), ("kcal", 5000), ("protein_g", "oops"),
+            ("protein_g", 500), ("carbs_g", NSNull()), ("fat_g", nil), ("caffeine_mg", -2)
+        ] {
+            var bad = good
+            bad[key] = value
+            let data = try JSONSerialization.data(withJSONObject: ["items": [good, bad]])
+            XCTAssertThrowsError(try FoodEstimate.parse(String(decoding: data, as: UTF8.self)), key)
+        }
+    }
+
+    func test_zero_calorie_drink_is_valid_but_missing_confidence_stays_low() throws {
+        let est = try FoodEstimate.parse(#"{"items":[{"name":"Water","grams":250,"kcal":0,"protein_g":0,"carbs_g":0,"fat_g":0}],"note":"One glass."}"#)
+        XCTAssertEqual(est.totals, .zero)
+        XCTAssertEqual(est.confidence, .low)
+        XCTAssertEqual(est.note, "One glass.")
     }
 
     func test_parse_garbage_is_malformed() {
