@@ -4,26 +4,15 @@ import StrandDesign
 import SwiftUI
 
 struct HealthLogView: View {
+    @Environment(\.dismiss) private var dismiss
     @ObservedObject private var app = ExtrasApp.shared
     @State private var day: HealthDay?
     @State private var readError: String?
     @State private var editing: HealthEntry?
 
     var body: some View {
-        List {
-            Section {
-                HStack {
-                    Button { app.shiftDay(-1) } label: { Image(systemName: "chevron.left") }
-                        .accessibilityLabel("Previous day")
-                    Spacer()
-                    Text(app.day.formatted(.dateTime.weekday().day().month().year())).font(StrandFont.headline)
-                    Spacer()
-                    Button { app.shiftDay(1) } label: { Image(systemName: "chevron.right") }
-                        .accessibilityLabel("Next day")
-                        .disabled(Calendar.current.isDateInToday(app.day))
-                }
-                .buttonStyle(.borderless)
-            }
+        LogForm {
+            LogDayBar().listRowBackground(Color.clear)
             if let day {
                 Section {
                     if day.pending > 0 {
@@ -92,8 +81,9 @@ struct HealthLogView: View {
                 Text(readError).foregroundStyle(StrandPalette.statusCritical)
             }
         }
-        .navigationTitle("Health log")
+        .navigationTitle("Medicine & notes")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
         .onAppear { app.refreshDay(); reload() }
         .onChange(of: app.day) { _, _ in reload() }
         .onChange(of: app.syncing) { _, syncing in if !syncing { reload() } }
@@ -210,7 +200,7 @@ private struct HealthEditor: View {
     }
 
     var body: some View {
-        Form {
+        LogForm {
             if rejectedVersion != nil {
                 Text("Compare this phone’s entry with Soma before replacing the server version. Cancel keeps both versions for review.")
                     .foregroundStyle(StrandPalette.statusWarning)

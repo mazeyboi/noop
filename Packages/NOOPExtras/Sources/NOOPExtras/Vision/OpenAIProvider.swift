@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 
 /// OpenAI Chat Completions with image input and strict `json_schema` output. With `compatible: true`
 /// it talks to any OpenAI-compatible server (OpenRouter, Groq, a local Ollama or LM Studio), and falls
@@ -22,44 +25,48 @@ public struct OpenAIProvider: FoodVisionProvider {
         return URL(string: s + "/chat/completions")!
     }
 
-    func body(_ r: EstimateRequest, schemaMode: Bool) -> [String: Any] {
-        var system = EstimatePrompt.system
+    func body(system: String, text: String, image: Data?, schema: ReplySchema, schemaMode: Bool) -> [String: Any] {
+        var system = system
         let format: [String: Any]
         if schemaMode {
             format = ["type": "json_schema",
-                      "json_schema": ["name": "food_estimate", "strict": true, "schema": EstimatePrompt.jsonSchema] as [String: Any]]
+                      "json_schema": ["name": schema.name, "strict": true, "schema": schema.json] as [String: Any]]
         } else {
             format = ["type": "json_object"]
-            let schema = (try? JSONSerialization.data(withJSONObject: EstimatePrompt.jsonSchema, options: [.sortedKeys]))
+            let shape = (try? JSONSerialization.data(withJSONObject: schema.json, options: [.sortedKeys]))
                 .map { String(decoding: $0, as: UTF8.self) } ?? ""
-            system += "\n\nThe JSON object must match this JSON Schema:\n\(schema)"
+            system += "\n\nThe JSON object must match this JSON Schema:\n\(shape)"
+        }
+        var content: [[String: Any]] = [["type": "text", "text": text]]
+        if let image {
+            content.append(["type": "image_url", "image_url": ["url": "data:image/jpeg;base64,\(image.base64EncodedString())"]])
         }
         return [
             "model": model,
             "messages": [
                 ["role": "system", "content": system],
-                ["role": "user", "content": [
-                    ["type": "text", "text": EstimatePrompt.userText(r)],
-                    ["type": "image_url", "image_url": ["url": "data:image/jpeg;base64,\(r.image.base64EncodedString())"]],
-                ] as [[String: Any]]] as [String: Any],
+                ["role": "user", "content": content] as [String: Any],
             ],
             "response_format": format,
         ]
     }
 
-    public func estimate(_ r: EstimateRequest) async throws -> FoodEstimate {
+    public func reply(system: String, text: String, image: Data?, schema: ReplySchema) async throws -> String {
+        func request(_ schemaMode: Bool) -> [String: Any] {
+            body(system: system, text: text, image: image, schema: schema, schemaMode: schemaMode)
+        }
         do {
-            return try await send(r, schemaMode: true)
+            return try await send(request(true))
         } catch ProviderError.badRequest(let m) where compatible {
             _ = m // server doesn't do json_schema (older Ollama, some routers): try plain JSON mode once
-            return try await send(r, schemaMode: false)
+            return try await send(request(false))
         }
     }
 
-    private func send(_ r: EstimateRequest, schemaMode: Bool) async throws -> FoodEstimate {
+    private func send(_ body: [String: Any]) async throws -> String {
         var headers: [String: String] = [:]
         if !apiKey.isEmpty { headers["Authorization"] = "Bearer \(apiKey)" }
-        let req = try URLRequest.json(endpoint, body: body(r, schemaMode: schemaMode), timeout: 30, headers: headers)
+        let req = try URLRequest.json(endpoint, body: body, timeout: 30, headers: headers)
         let obj = try jsonObject(try await sendProviderRequest(req, transport: transport))
         let choice = (obj["choices"] as? [[String: Any]])?.first
         let message = choice?["message"] as? [String: Any]
@@ -68,6 +75,6 @@ public struct OpenAIProvider: FoodVisionProvider {
             throw ProviderError.refused("Blocked by the provider's content filter.")
         }
         guard let text = message?["content"] as? String else { throw ProviderError.malformed("no content in the reply") }
-        return try FoodEstimate.parse(text)
+        return text
     }
 }

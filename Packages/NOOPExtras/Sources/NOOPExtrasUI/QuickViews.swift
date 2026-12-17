@@ -12,7 +12,7 @@ struct QuickAddView: View {
     @State private var meal = MealType.suggested(for: Date())
 
     var body: some View {
-        Form {
+        LogForm {
             Section {
                 NumberRow("kcal", value: $n.kcal)
                 TextField("What was it? (optional)", text: $name)
@@ -51,7 +51,7 @@ struct DrinksView: View {
     @State private var logged: String?
 
     var body: some View {
-        List {
+        LogForm {
             Section {
                 ForEach(Drinks.load(store: app.store)) { d in
                     Button {
@@ -94,7 +94,7 @@ struct SavedMealsView: View {
     @State private var newName = ""
 
     var body: some View {
-        List {
+        LogForm {
             if meals.isEmpty {
                 Text("No saved meals yet. Open any entry and choose “Save as a meal…”.")
                     .font(StrandFont.subhead).foregroundStyle(StrandPalette.textSecondary)

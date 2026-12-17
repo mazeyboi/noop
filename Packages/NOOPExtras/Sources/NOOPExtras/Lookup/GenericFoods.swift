@@ -45,6 +45,8 @@ public final class GenericFoods: @unchecked Sendable {
         return String(h, radix: 16)
     }
 
+    public func food(id: String) -> Food? { lock.withLock { items.first { $0.food.id == id }?.food } }
+
     /// Every query word must start one of the food's words. Fewer, shorter names rank first.
     public func search(_ query: String, limit: Int = 30) -> [Food] {
         let q = Self.words(query)

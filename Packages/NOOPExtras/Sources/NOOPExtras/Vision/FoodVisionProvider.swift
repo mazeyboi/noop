@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 
 /// One meal photo to estimate.
 public struct EstimateRequest: Sendable {
@@ -19,15 +22,25 @@ public protocol FoodVisionProvider: Sendable {
     var kind: ProviderKind { get }
     var model: String { get }
     func estimate(_ request: EstimateRequest) async throws -> FoodEstimate
+    /// One question, one JSON answer in the given shape. `image` is a JPEG.
+    func reply(system: String, text: String, image: Data?, schema: ReplySchema) async throws -> String
+}
+
+extension FoodVisionProvider {
+    public func estimate(_ r: EstimateRequest) async throws -> FoodEstimate {
+        try FoodEstimate.parse(try await reply(system: EstimatePrompt.system, text: EstimatePrompt.userText(r),
+                                               image: r.image, schema: .estimate))
+    }
 }
 
 public enum ProviderKind: String, CaseIterable, Codable, Sendable, Identifiable {
-    case anthropic, openai, gemini, openaiCompatible
+    case chatgpt, anthropic, openai, gemini, openaiCompatible
     public var id: String { rawValue }
 
     public var displayName: String {
         switch self {
         case .anthropic: return "Anthropic (Claude)"
+        case .chatgpt: return "ChatGPT plan"
         case .openai: return "OpenAI"
         case .gemini: return "Google Gemini"
         case .openaiCompatible: return "OpenAI-compatible"
@@ -40,13 +53,14 @@ public enum ProviderKind: String, CaseIterable, Codable, Sendable, Identifiable 
         case .anthropic: return ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"]
         case .openai: return ["gpt-5.1", "gpt-5-mini"]
         case .gemini: return ["gemini-2.5-flash", "gemini-2.5-pro"]
+        case .chatgpt: return [ChatGPTProvider.autoModel]
         case .openaiCompatible: return []
         }
     }
 
     public var needsBaseURL: Bool { self == .openaiCompatible }
     /// A local OpenAI-compatible server (Ollama, LM Studio) may not use a key.
-    public var needsKey: Bool { self != .openaiCompatible }
+    public var needsKey: Bool { self != .openaiCompatible && self != .chatgpt }
 
     public var privacyNote: String? {
         switch self {
@@ -66,12 +80,15 @@ public enum ProviderError: Error, Equatable, Sendable {
     case badRequest(String)
     case refused(String)
     case malformed(String)
+    case signInAgain
+    case planLimit
+    case planNotAllowed
 
     /// Retryable errors keep the photo pending and are tried again later on their own.
     public var isRetryable: Bool {
         switch self {
-        case .offline, .timeout, .rateLimited, .server, .malformed: return true
-        case .notConfigured, .auth, .badRequest, .refused: return false
+        case .offline, .timeout, .rateLimited, .server, .malformed, .planLimit: return true
+        case .notConfigured, .auth, .badRequest, .refused, .signInAgain, .planNotAllowed: return false
         }
     }
 
@@ -86,6 +103,9 @@ public enum ProviderError: Error, Equatable, Sendable {
         case .badRequest(let m): return "The provider rejected the request: \(m)"
         case .refused(let m): return "Couldn't estimate: \(m) Tap to retry or enter it manually."
         case .malformed: return "The AI's answer couldn't be read. It will retry."
+        case .signInAgain: return "Your ChatGPT sign-in has ended. Sign in again in Food settings."
+        case .planLimit: return "Your ChatGPT plan's limit is used up. It will retry later."
+        case .planNotAllowed: return "This ChatGPT account can't be used in other apps. Check its settings or use an API key."
         }
     }
 
@@ -131,6 +151,7 @@ public struct ProviderSettings: Codable, Equatable, Sendable {
     }
 
     public static let kvKey = "provider.settings"
+    public static let chatGPT = ProviderSettings(kind: .chatgpt, model: ChatGPTProvider.autoModel, baseURL: nil)
 
     /// nil when nothing is configured: there is deliberately no default provider.
     public static func load(from json: String?) -> ProviderSettings? {
@@ -145,13 +166,16 @@ public enum ProviderFactory {
     public static func keyName(_ kind: ProviderKind) -> String { "provider.\(kind.rawValue).key" }
 
     public static func make(settings: ProviderSettings?, secrets: SecretStore,
-                            transport: HTTPTransport) -> FoodVisionProvider? {
+                            transport: HTTPTransport, chatGPT: ChatGPTAuth? = nil) -> FoodVisionProvider? {
         guard let s = settings else { return nil }
         let model = s.model.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !model.isEmpty else { return nil }
         let key = secrets.get(keyName(s.kind))?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         if s.kind.needsKey && key.isEmpty { return nil }
         switch s.kind {
+        case .chatgpt:
+            guard let chatGPT, chatGPT.account != nil else { return nil }
+            return ChatGPTProvider(auth: chatGPT, model: model, transport: transport)
         case .anthropic: return AnthropicProvider(apiKey: key, model: model, transport: transport)
         case .openai: return OpenAIProvider(apiKey: key, model: model, baseURL: nil, transport: transport)
         case .gemini: return GeminiProvider(apiKey: key, model: model, transport: transport)

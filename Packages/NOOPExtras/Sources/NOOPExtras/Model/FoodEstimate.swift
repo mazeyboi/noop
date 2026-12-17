@@ -14,12 +14,19 @@ public struct FoodEstimate: Codable, Equatable, Sendable {
         public var fiberG: Double
         public var caffeineMg: Double
         public var alcoholG: Double
+        /// English search words for the food table; used once to find the food, never stored or synced.
+        public var search: String?
+
+        private enum CodingKeys: String, CodingKey {
+            case name, grams, kcal, proteinG, carbsG, fatG, fiberG, caffeineMg, alcoholG
+        }
 
         public init(name: String, grams: Double, kcal: Double, proteinG: Double = 0, carbsG: Double = 0,
-                    fatG: Double = 0, fiberG: Double = 0, caffeineMg: Double = 0, alcoholG: Double = 0) {
+                    fatG: Double = 0, fiberG: Double = 0, caffeineMg: Double = 0, alcoholG: Double = 0,
+                    search: String? = nil) {
             self.name = name; self.grams = grams; self.kcal = kcal; self.proteinG = proteinG
             self.carbsG = carbsG; self.fatG = fatG; self.fiberG = fiberG
-            self.caffeineMg = caffeineMg; self.alcoholG = alcoholG
+            self.caffeineMg = caffeineMg; self.alcoholG = alcoholG; self.search = search
         }
 
         public var nutrients: Nutrients {

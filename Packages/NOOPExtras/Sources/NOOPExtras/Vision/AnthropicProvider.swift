@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 
 /// Claude Messages API with image input and structured output (`output_config.format`).
 public struct AnthropicProvider: FoodVisionProvider {
@@ -12,20 +15,18 @@ public struct AnthropicProvider: FoodVisionProvider {
         self.apiKey = apiKey; self.model = model; self.transport = transport
     }
 
-    public func estimate(_ r: EstimateRequest) async throws -> FoodEstimate {
+    public func reply(system: String, text: String, image: Data?, schema: ReplySchema) async throws -> String {
+        var content: [[String: Any]] = [["type": "text", "text": text]]
+        if let image {
+            content.insert(["type": "image", "source": ["type": "base64", "media_type": "image/jpeg",
+                                                        "data": image.base64EncodedString()]], at: 0)
+        }
         let body: [String: Any] = [
             "model": model,
             "max_tokens": 4096,
-            "system": EstimatePrompt.system,
-            "messages": [[
-                "role": "user",
-                "content": [
-                    ["type": "image",
-                     "source": ["type": "base64", "media_type": "image/jpeg", "data": r.image.base64EncodedString()]],
-                    ["type": "text", "text": EstimatePrompt.userText(r)],
-                ] as [[String: Any]],
-            ] as [String: Any]],
-            "output_config": ["format": ["type": "json_schema", "schema": EstimatePrompt.jsonSchema]],
+            "system": system,
+            "messages": [["role": "user", "content": content] as [String: Any]],
+            "output_config": ["format": ["type": "json_schema", "schema": schema.json]],
         ]
         let req = try URLRequest.json(Self.endpoint, body: body, timeout: 30,
                                       headers: ["x-api-key": apiKey, "anthropic-version": "2026-10-21"])
@@ -39,6 +40,6 @@ public struct AnthropicProvider: FoodVisionProvider {
             if obj["stop_reason"] as? String == "max_tokens" { throw ProviderError.malformed("reply was cut off") }
             throw ProviderError.malformed("no text in the reply")
         }
-        return try FoodEstimate.parse(text)
+        return text
     }
 }

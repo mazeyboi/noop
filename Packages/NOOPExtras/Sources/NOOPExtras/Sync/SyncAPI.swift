@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 
 public struct SyncConfig: Sendable {
     public static let defaultBaseURL = URL(string: "https://health.home.dowling.dk/api/v1")!

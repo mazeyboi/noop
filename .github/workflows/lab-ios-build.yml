@@ -1,0 +1,59 @@
+# fork: does the iPhone app compile and open with our package in it? No signing, no secrets, nothing published.
+# A push to lab/food-ipa builds an unsigned file to install instead; it stays in the private run for 14 days.
+name: Lab iOS build
+on:
+  push:
+    branches: [lab/food, lab/food-ipa]
+    paths-ignore: ['**/*.md']
+permissions:
+  contents: read
+concurrency:
+  group: lab-ios-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  ios:
+    runs-on: macos-26
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v5
+      - name: Our own screens first (a few minutes, so our mistakes show before the long build)
+        working-directory: Packages/NOOPExtras
+        run: >-
+          xcodebuild -scheme NOOPExtrasUI -destination 'generic/platform=iOS Simulator'
+          -derivedDataPath "$RUNNER_TEMP/extras" CODE_SIGNING_ALLOWED=NO ARCHS=arm64 build
+      - run: brew install xcodegen
+      - run: xcodegen generate
+      - name: Build the app and use it in a simulated iPhone
+        if: github.ref == 'refs/heads/lab/food'
+        run: |
+          set -euo pipefail
+          UDID=$(xcrun simctl list devices available | grep -E '^ +iPhone' | grep -oE '[0-9A-F-]{36}' | head -1)
+          xcodebuild -project Strand.xcodeproj -scheme NOOPiOSScreens -destination "id=$UDID" \
+            -derivedDataPath "$RUNNER_TEMP/dd" -resultBundlePath "$RUNNER_TEMP/ui.xcresult" CODE_SIGNING_ALLOWED=NO test
+      - name: Collect the screenshots
+        if: always() && github.ref == 'refs/heads/lab/food'
+        run: xcrun xcresulttool export attachments --path "$RUNNER_TEMP/ui.xcresult" --output-path shots
+      - uses: actions/upload-artifact@v4
+        if: always() && github.ref == 'refs/heads/lab/food'
+        with:
+          name: screens
+          path: shots
+          retention-days: 14
+      - name: Build the file for the phone
+        if: github.ref == 'refs/heads/lab/food-ipa'
+        run: |
+          set -euo pipefail
+          xcodebuild -project Strand.xcodeproj -scheme NOOPiOS -configuration Release \
+            -destination 'generic/platform=iOS' -derivedDataPath "$RUNNER_TEMP/dd" \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build
+          APP=$(find "$RUNNER_TEMP/dd/Build/Products/Release-iphoneos" -maxdepth 1 -name '*.app' -type d | head -1)
+          test -n "$APP"
+          bash .github/fork/scripts/package-ipa.sh "$APP" food out
+          shasum -a 256 out/*.ipa
+      - uses: actions/upload-artifact@v4
+        if: github.ref == 'refs/heads/lab/food-ipa'
+        with:
+          name: NOOP-food
+          path: out/
+          if-no-files-found: error
+          retention-days: 14

@@ -524,6 +524,21 @@ targets:
     dependencies:
       - package: StrandDesign
 
+  # fork: opens the food log in a simulated iPhone and takes screenshots (EXTRAS_PATCHES.md)
+  NOOPiOSUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    deploymentTarget: "17.0"
+    sources:
+      - NOOPiOSUITests
+    dependencies:
+      - target: NOOPiOS
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        PRODUCT_BUNDLE_IDENTIFIER: $(BUNDLE_ID_PREFIX).noop.ios.uitests
+        TEST_TARGET_NAME: NOOPiOS
+
 # Explicit schemes so `xcodebuild -scheme Strand …` builds + tests the macOS app (with StrandTests
 # wired in) and `-scheme NOOPiOS …` builds the iOS app. Names match the app-build CI matrix.
 schemes:
@@ -551,3 +566,13 @@ schemes:
         NOOPWatch: all
     run:
       config: Debug
+  # fork: the food log's screenshots (EXTRAS_PATCHES.md)
+  NOOPiOSScreens:
+    build:
+      targets:
+        NOOPiOS: all
+        NOOPiOSUITests: [test]
+    test:
+      config: Debug
+      targets:
+        - NOOPiOSUITests

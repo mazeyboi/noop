@@ -223,8 +223,9 @@ public final class ExtrasStore: @unchecked Sendable {
 
     /// Keep the first estimate for review. A manual entry made during the request wins.
     @discardableResult
-    public func applyEstimate(_ est: FoodEstimate, to entryId: String, provider: String, model: String) throws -> FoodEntry? {
-        let items = est.items.map(\.entryItem)
+    public func applyEstimate(_ est: FoodEstimate, items linked: [EntryItem]? = nil, to entryId: String,
+                              provider: String, model: String) throws -> FoodEntry? {
+        let items = linked ?? est.items.map(\.entryItem)
         guard !items.isEmpty, items.allSatisfy(\.isValidPortion) else { return nil }
         return try updateEntry(id: entryId) { e in
             guard e.aiOriginal == nil, e.needsEstimate || e.edited else { return false }
@@ -243,7 +244,13 @@ public final class ExtrasStore: @unchecked Sendable {
 
     /// Confirm exactly the items shown, including an unchanged estimate or a manual fallback.
     public func confirmPhoto(_ draft: FoodEntry) throws -> Bool {
-        guard !draft.deleted, !draft.items.isEmpty, draft.items.allSatisfy(\.isValidPortion) else { return false }
+        guard !draft.deleted, !draft.items.isEmpty, draft.items.allSatisfy(\.isValidPortion),
+              let current = try entry(id: draft.id), current.method == .photo_ai, current.status != .logged
+        else { return false }
+        // A matched table food joins the person's own list, so the same meal gets the same numbers next time.
+        for id in Set(draft.items.compactMap(\.foodId)) where try food(id: id) == nil {
+            if let matched = GenericFoods.shared.food(id: id) { try save(matched) }
+        }
         let saved = try updateEntry(id: draft.id) { e in
             guard e.method == .photo_ai, e.status != .logged else { return false }
             e.edited = e.edited || e.items != draft.items

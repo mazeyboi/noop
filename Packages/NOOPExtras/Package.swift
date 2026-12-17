@@ -14,6 +14,8 @@ let package = Package(
     dependencies: [
         // Same exact pin as every upstream package (SPM refuses two different exact versions).
         .package(url: "https://github.com/groue/GRDB.swift.git", exact: "6.29.3"),
+        // CryptoKit for the Linux test run only; nothing of it is linked into the app.
+        .package(url: "https://github.com/apple/swift-crypto.git", exact: "4.5.2"),
         .package(path: "../StrandDesign"),
         // Tests only: builds the fixture database with upstream's CURRENT migrator, so an upstream
         // schema change breaks NOOPDataReaderTests in CI instead of breaking sync on the phone.
@@ -22,12 +24,14 @@ let package = Package(
     targets: [
         .target(
             name: "NOOPExtras",
-            dependencies: [.product(name: "GRDB", package: "GRDB.swift")],
+            dependencies: [.product(name: "GRDB", package: "GRDB.swift"),
+                           .product(name: "Crypto", package: "swift-crypto", condition: .when(platforms: [.linux]))],
             resources: [.process("Resources")]
         ),
         .target(
             name: "NOOPExtrasUI",
-            dependencies: ["NOOPExtras", .product(name: "StrandDesign", package: "StrandDesign")]
+            dependencies: ["NOOPExtras", .product(name: "StrandDesign", package: "StrandDesign",
+                                                      condition: .when(platforms: [.iOS, .macOS]))]
         ),
         .testTarget(
             name: "NOOPExtrasTests",

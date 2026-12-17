@@ -16,7 +16,9 @@ public struct URLSessionTransport: HTTPTransport {
     /// An ephemeral session: no cookies, no cache, no shared credentials.
     public static func ephemeral() -> URLSessionTransport {
         let c = URLSessionConfiguration.ephemeral
+        #if canImport(Darwin)
         c.waitsForConnectivity = false
+        #endif
         c.urlCache = nil
         return URLSessionTransport(session: URLSession(configuration: c))
     }

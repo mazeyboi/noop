@@ -1,0 +1,109 @@
+#if os(iOS)
+import StrandDesign
+import SwiftUI
+
+/// NOOP's look for our screens. The app's own pieces for this (`card` in HydrationView, `LiquidPressStyle`) live in
+/// the app target, which a package can't import, so these repeat their few lines on the same design tokens.
+struct LogCard<Content: View>: View {
+    var padding: CGFloat = 16
+    @ViewBuilder let content: () -> Content
+    @AppStorage(CardAppearancePrefs.opacityKey) private var opacityPercent = CardAppearancePrefs.defaultPercent
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: NoopMetrics.gap, content: content)
+            .padding(padding)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(NoopPanelSurface(cornerRadius: 22, surfaceOpacity: max(0, min(1, Double(opacityPercent) / 100))))
+    }
+}
+
+struct LogPressStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? 0.975 : 1)
+            .opacity(configuration.isPressed ? 0.86 : 1)
+            .animation(.easeOut(duration: 0.16), value: configuration.isPressed)
+    }
+}
+
+/// A form on NOOP's canvas with NOOP's card colour behind its rows, instead of Apple's grey.
+struct LogForm<Content: View>: View {
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        Form {
+            Group(content: content).listRowBackground(StrandPalette.surfaceRaised)
+        }
+        .font(StrandFont.body)
+        .scrollContentBackground(.hidden)
+        .background(StrandPalette.surfaceBase.ignoresSafeArea())
+        .tint(StrandPalette.accent)
+    }
+}
+
+/// A row that leads somewhere, like the rows in NOOP's More tab.
+struct LogLink: View {
+    let title: LocalizedStringKey
+    let icon: String
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 14) {
+                Image(systemName: icon).font(.system(size: 17)).foregroundStyle(StrandPalette.accent)
+                    .frame(width: 26).accessibilityHidden(true)
+                Text(title).font(StrandFont.body).foregroundStyle(StrandPalette.textPrimary)
+                Spacer(minLength: 8)
+                Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(StrandPalette.textTertiary).accessibilityHidden(true)
+            }
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(LogPressStyle())
+    }
+}
+
+/// NOOP's own day picker, on the day our log shows.
+struct LogDayBar: View {
+    @ObservedObject private var app = ExtrasApp.shared
+
+    var body: some View {
+        let today = Calendar.current.startOfDay(for: Date())
+        let offset = Calendar.current.dateComponents([.day], from: app.day, to: today).day ?? 0
+        DayNavBar(selectedOffset: max(0, offset), today: today) { app.shiftDay(offset - $0) }
+    }
+}
+
+/// A small meal photo. Decoded once and off the main thread, so scrolling stays smooth.
+struct PhotoThumb: View {
+    let photoId: String
+    @State private var image: UIImage?
+    private static let cache = NSCache<NSString, UIImage>()
+
+    var body: some View {
+        ZStack {
+            StrandPalette.surfaceInset
+            if let image {
+                Image(uiImage: image).resizable().scaledToFill()
+            } else {
+                Image(systemName: "camera").foregroundStyle(StrandPalette.textSecondary)
+            }
+        }
+        .frame(width: 44, height: 44)
+        .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+        .accessibilityHidden(true)
+        .task(id: photoId) {
+            if let known = Self.cache.object(forKey: photoId as NSString) { image = known; return }
+            let path = ExtrasApp.shared.photos.url(id: photoId).path
+            let small = await Task.detached(priority: .userInitiated) { () -> UIImage? in
+                guard let full = UIImage(contentsOfFile: path), full.size.width > 0, full.size.height > 0 else { return nil }
+                let scale = 132 / min(full.size.width, full.size.height)
+                return full.preparingThumbnail(of: CGSize(width: full.size.width * scale, height: full.size.height * scale))
+            }.value
+            if let small { Self.cache.setObject(small, forKey: photoId as NSString) }
+            image = small
+        }
+    }
+}
+#endif

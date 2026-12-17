@@ -26,9 +26,12 @@ public final class ExtrasApp: ObservableObject {
     let photos: PhotoStore!
     let secrets: SecretStore = KeychainSecretStore()
     let transport = URLSessionTransport.ephemeral()
+    let chatGPT: ChatGPTAuth
     private(set) var queue: EstimationQueue!
 
     private init() {
+        let chatGPT = ChatGPTAuth(secrets: secrets, transport: transport)
+        self.chatGPT = chatGPT
         var error: String?
         var store: ExtrasStore?
         var photos: PhotoStore?
@@ -46,8 +49,11 @@ public final class ExtrasApp: ObservableObject {
             let secrets = self.secrets, transport = self.transport
             queue = EstimationQueue(store: store, photos: photos, provider: {
                 ProviderFactory.make(settings: ProviderSettings.load(from: try? store.kv(ProviderSettings.kvKey)),
-                                     secrets: secrets, transport: transport)
+                                     secrets: secrets, transport: transport, chatGPT: chatGPT)
             })
+            #if DEBUG
+            if CommandLine.arguments.contains("--demo-food") { DemoFood.seed(store: store, photos: photos) }
+            #endif
             reload()
         }
     }
@@ -148,7 +154,41 @@ public final class ExtrasApp: ObservableObject {
     }
 
     func provider() -> FoodVisionProvider? {
-        ProviderFactory.make(settings: providerSettings, secrets: secrets, transport: transport)
+        ProviderFactory.make(settings: providerSettings, secrets: secrets, transport: transport, chatGPT: chatGPT)
+    }
+
+    /// Opens ChatGPT's own sign-in page. Returns what to show when it didn't work; closing the page is no error.
+    func signInWithChatGPT() async -> String? {
+        switch await ChatGPTLogin(auth: chatGPT).signIn() {
+        case .signedIn:
+            providerSettings = .chatGPT
+            Task { await estimatePending() }
+            return nil
+        case .cancelled: return nil
+        case .failed(let why): return why
+        }
+    }
+
+    func signOutOfChatGPT() async {
+        await chatGPT.signOut()
+        if providerSettings?.kind == .chatgpt { providerSettings = nil }
+        objectWillChange.send()
+    }
+
+    /// Reads the bundled sample photo, to show that the setup works.
+    func testProvider() async -> String {
+        guard let provider = provider() else { return "Sign in or add a key and a model first." }
+        guard let png = ExtrasResources.samplePNG(), let img = UIImage(data: png), let jpeg = ImageTools.downscaledJPEG(img) else {
+            return "The sample photo is missing."
+        }
+        let start = Date()
+        func after() -> String { String(format: "%.1f s", Date().timeIntervalSince(start)) }
+        do {
+            let est = try await provider.estimate(EstimateRequest(image: jpeg, hint: nil, meal: .dinner, at: Date()))
+            return "Works (\(after())): " + est.items.map { "\($0.name) \(Int($0.kcal)) kcal" }.joined(separator: ", ")
+        } catch {
+            return "Failed (\(after())). " + ((error as? ProviderError)?.message ?? error.localizedDescription)
+        }
     }
 
     // MARK: logging
@@ -201,6 +241,18 @@ public final class ExtrasApp: ObservableObject {
             banner = "Couldn't save the photo: \(error.localizedDescription)"
             return nil
         }
+    }
+
+    /// Returns what went wrong, or nil.
+    func estimateAgain(_ entry: FoodEntry, hint: String) async -> String? {
+        let error = await queue.estimateAgain(entryId: entry.id, hint: hint.trimmingCharacters(in: .whitespacesAndNewlines))
+        reload()
+        return error?.message
+    }
+
+    /// The food an item's numbers came from.
+    func food(id: String?) -> Food? {
+        id.flatMap { (try? store.food(id: $0)) ?? GenericFoods.shared.food(id: $0) }
     }
 
     func retry(_ entry: FoodEntry) async {

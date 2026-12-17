@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 
 /// Google Gemini `generateContent` with inline image data and `responseSchema`.
 public struct GeminiProvider: FoodVisionProvider {
@@ -18,18 +21,16 @@ public struct GeminiProvider: FoodVisionProvider {
 
     static let blockedFinishReasons: Set<String> = ["SAFETY", "PROHIBITED_CONTENT", "BLOCKLIST", "SPII", "IMAGE_SAFETY", "RECITATION"]
 
-    public func estimate(_ r: EstimateRequest) async throws -> FoodEstimate {
+    public func reply(system: String, text: String, image: Data?, schema: ReplySchema) async throws -> String {
+        var question: [[String: Any]] = [["text": text]]
+        if let image {
+            question.insert(["inline_data": ["mime_type": "image/jpeg", "data": image.base64EncodedString()]], at: 0)
+        }
         let body: [String: Any] = [
-            "systemInstruction": ["parts": [["text": EstimatePrompt.system]]],
-            "contents": [[
-                "role": "user",
-                "parts": [
-                    ["inline_data": ["mime_type": "image/jpeg", "data": r.image.base64EncodedString()]],
-                    ["text": EstimatePrompt.userText(r)],
-                ] as [[String: Any]],
-            ] as [String: Any]],
+            "systemInstruction": ["parts": [["text": system]]],
+            "contents": [["role": "user", "parts": question] as [String: Any]],
             "generationConfig": ["responseMimeType": "application/json",
-                                 "responseSchema": EstimatePrompt.geminiSchema] as [String: Any],
+                                 "responseSchema": schema.gemini] as [String: Any],
         ]
         // The key goes in a header, never in the URL (URLs end up in logs).
         let req = try URLRequest.json(endpoint, body: body, timeout: 30, headers: ["x-goog-api-key": apiKey])
@@ -44,6 +45,6 @@ public struct GeminiProvider: FoodVisionProvider {
         let parts = (cand?["content"] as? [String: Any])?["parts"] as? [[String: Any]] ?? []
         let text = parts.compactMap { $0["text"] as? String }.joined()
         guard !text.isEmpty else { throw ProviderError.malformed("no text in the reply") }
-        return try FoodEstimate.parse(text)
+        return text
     }
 }

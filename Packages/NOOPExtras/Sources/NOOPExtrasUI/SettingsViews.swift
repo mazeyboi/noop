@@ -22,7 +22,8 @@ struct ExtrasSettingsView: View {
     @State private var newDrinkName = ""
 
     var body: some View {
-        Form {
+        LogForm {
+            PhotoReadingSection()
             Section {
                 NumberRow("kcal", value: $targets.kcal)
                 NumberRow("Protein g", value: $targets.proteinG)
@@ -43,15 +44,6 @@ struct ExtrasSettingsView: View {
                 }
             }
             Section {
-                NavigationLink {
-                    ProviderSettingsView()
-                } label: {
-                    LabeledContent("AI provider", value: app.providerSettings.map { "\($0.kind.displayName) · \($0.model)" } ?? "Not set up")
-                }
-            } footer: {
-                Text("Meal photos and hints go to the provider you choose. There is no default.")
-            }
-            Section {
                 TextField("Server URL", text: $serverURL).keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
                 SecureField(app.secrets.get(SyncConfig.tokenKey) == nil ? "Device token" : "Device token (saved)", text: $token)
                     .textInputAutocapitalization(.never).autocorrectionDisabled()
@@ -60,9 +52,9 @@ struct ExtrasSettingsView: View {
                 SyncStatusRow()
                 Button("Restore food and health logs…", role: .destructive) { confirmRestore = true }
             } header: {
-                Text("Health server")
+                Text("Soma")
             } footer: {
-                Text("Syncs only on your home network. The token comes from the server (see the health-dashboard RUNBOOK).")
+                Text("Syncs only on your home network. The token comes from Soma.")
             }
             if !quarantined.isEmpty {
                 Section {
@@ -171,6 +163,63 @@ struct ExtrasSettingsView: View {
     }
 }
 
+/// The one button most people need. The sign-in happens on ChatGPT's own page.
+struct ChatGPTButton: View {
+    @ObservedObject private var app = ExtrasApp.shared
+    @State private var working = false
+    @State private var problem: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: NoopMetrics.gap) {
+            NoopButton(working ? "Signing in…" : "Continue with ChatGPT", systemImage: "sparkles", kind: .primary, fullWidth: true) {
+                working = true
+                problem = nil
+                Task {
+                    problem = await app.signInWithChatGPT()
+                    working = false
+                }
+            }
+            .disabled(working)
+            Text(problem ?? "Uses your own ChatGPT plan. Meal photos go to OpenAI.")
+                .font(StrandFont.footnote)
+                .foregroundStyle(problem == nil ? StrandPalette.textTertiary : StrandPalette.statusCritical)
+        }
+    }
+}
+
+/// Who reads the meal photos: ChatGPT, or a provider with an API key.
+struct PhotoReadingSection: View {
+    @ObservedObject private var app = ExtrasApp.shared
+    @State private var testing = false
+    @State private var result = ""
+
+    var body: some View {
+        Section {
+            if let account = app.chatGPT.account {
+                LabeledContent("ChatGPT", value: account)
+                if app.providerSettings?.kind != .chatgpt {
+                    Button("Use ChatGPT for photos") { app.providerSettings = .chatGPT }
+                }
+                Button(testing ? "Testing…" : "Test with a sample photo") {
+                    testing = true
+                    Task { result = await app.testProvider(); testing = false }
+                }
+                .disabled(testing)
+                if !result.isEmpty { Text(result).font(StrandFont.footnote) }
+                Button("Sign out of ChatGPT", role: .destructive) { result = ""; Task { await app.signOutOfChatGPT() } }
+            } else {
+                ChatGPTButton()
+            }
+            NavigationLink { ProviderSettingsView() } label: {
+                LabeledContent("Use an API key instead",
+                               value: app.providerSettings.flatMap { $0.kind == .chatgpt ? nil : $0.kind.displayName } ?? "")
+            }
+        } header: {
+            Text("Meal photos")
+        }
+    }
+}
+
 /// Pick a provider, paste a key (Keychain), choose a model, test it on the bundled sample photo.
 struct ProviderSettingsView: View {
     @ObservedObject var app = ExtrasApp.shared
@@ -183,11 +232,11 @@ struct ProviderSettingsView: View {
     @State private var saveStatus = ""
 
     var body: some View {
-        Form {
+        LogForm {
             Section {
                 Picker("Provider", selection: $kind) {
                     Text("None").tag(ProviderKind?.none)
-                    ForEach(ProviderKind.allCases) { Text($0.displayName).tag(ProviderKind?.some($0)) }
+                    ForEach(ProviderKind.allCases.filter { $0 != .chatgpt }) { Text($0.displayName).tag(ProviderKind?.some($0)) }
                 }
             } footer: {
                 if let note = kind?.privacyNote { Text(note) }
@@ -224,17 +273,17 @@ struct ProviderSettingsView: View {
                 }
             } else {
                 Section {
-                    Text("Without a provider, meal photos are saved and wait. They're estimated once you set one up.")
+                    Text("Only needed if you don't use ChatGPT.")
                         .font(StrandFont.caption)
-                    Button("Save") { app.providerSettings = nil; saveStatus = "Saved. No provider is set." }
+                    Button("Save") { save(); saveStatus = "Saved." }
                     if !saveStatus.isEmpty { Text(saveStatus).font(StrandFont.caption) }
                 }
             }
         }
-        .navigationTitle("AI provider")
+        .navigationTitle("API key")
         .navigationBarTitleDisplayMode(.inline)
         .onAppear {
-            let s = app.providerSettings
+            let s = app.providerSettings.flatMap { $0.kind == .chatgpt ? nil : $0 }
             kind = s?.kind
             model = s?.model ?? ""
             baseURL = s?.baseURL ?? ""
@@ -247,7 +296,7 @@ struct ProviderSettingsView: View {
     }
 
     func save() {
-        guard let kind else { app.providerSettings = nil; return }
+        guard let kind else { app.providerSettings = app.chatGPT.account == nil ? nil : .chatGPT; return }
         if !key.isEmpty { app.secrets.set(ProviderFactory.keyName(kind), key.trimmingCharacters(in: .whitespacesAndNewlines)); key = "" }
         app.providerSettings = ProviderSettings(kind: kind, model: model.trimmingCharacters(in: .whitespaces),
                                                 baseURL: kind.needsBaseURL ? baseURL : nil)
@@ -256,26 +305,8 @@ struct ProviderSettingsView: View {
 
     func test() async {
         save()
-        guard let provider = app.provider() else {
-            testResult = kind?.needsKey == true ? "Add a key and a model first." : "Add a model (and base URL) first."
-            return
-        }
-        guard let png = ExtrasResources.samplePNG(), let img = UIImage(data: png), let jpeg = ImageTools.downscaledJPEG(img) else {
-            testResult = "The sample photo is missing."; return
-        }
         testing = true
-        let start = Date()
-        do {
-            let est = try await provider.estimate(EstimateRequest(image: jpeg, hint: nil, meal: .dinner, at: Date()))
-            let secs = Date().timeIntervalSince(start)
-            testResult = String(format: "Works (%.1f s): ", secs)
-                + est.items.map { "\($0.name) \(Int($0.kcal)) kcal" }.joined(separator: ", ")
-                + " · \(est.totals.kcal.kcalText), confidence \(est.confidence.rawValue)"
-        } catch let e as ProviderError {
-            testResult = String(format: "Failed after %.1f s: ", Date().timeIntervalSince(start)) + e.message
-        } catch {
-            testResult = error.localizedDescription
-        }
+        testResult = await app.testProvider()
         testing = false
     }
 }

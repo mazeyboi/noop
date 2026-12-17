@@ -122,6 +122,36 @@ public final class EstimationQueue: @unchecked Sendable {
         return await process(e, provider) == .estimated
     }
 
+    /// A second try at a draft, with a hint such as "made with cream". The draft changes only when it works.
+    /// Returns what went wrong, or nil.
+    public func estimateAgain(entryId: String, hint: String) async -> ProviderError? {
+        guard let provider = provider() else { return .notConfigured }
+        guard let e = try? store.entry(id: entryId), e.needsReview,
+              let image = e.photoId.flatMap(photos.data(id:)), claim(entryId) else {
+            return .badRequest("This entry changed. Close it and open it again.")
+        }
+        defer { release(entryId) }
+        do {
+            let est = try await provider.estimate(EstimateRequest(image: image, hint: hint, meal: e.meal, at: e.at,
+                                                                  timeZone: timeZone))
+            let items = await FoodMatcher.match(est, store: store, provider: provider)
+            let saved = try? store.updateEntry(id: entryId) { f in
+                guard f.needsReview else { return false }
+                f.aiOriginal = est
+                f.aiProvider = provider.kind.rawValue
+                f.aiModel = provider.model
+                f.items = items
+                f.hint = hint
+                f.confidence = est.confidence
+                f.note = est.note.isEmpty ? nil : est.note
+                return true
+            }
+            return saved == nil ? .badRequest("This entry changed. Close it and open it again.") : nil
+        } catch {
+            return error as? ProviderError ?? .offline
+        }
+    }
+
     private func updateWaiting(_ id: String, change: (inout FoodEntry) -> Void) {
         _ = try? store.updateEntry(id: id) { e in
             guard e.needsEstimate else { return false }
@@ -149,15 +179,16 @@ public final class EstimationQueue: @unchecked Sendable {
                 guard (try? store.entry(id: e.id))?.needsEstimate == true else { return .other }
                 est = try await provider.estimate(req) // one immediate retry
             }
-            return (try? store.applyEstimate(est, to: e.id, provider: provider.kind.rawValue, model: provider.model)) != nil
+            let items = await FoodMatcher.match(est, store: store, provider: provider)
+            return (try? store.applyEstimate(est, items: items, to: e.id, provider: provider.kind.rawValue, model: provider.model)) != nil
                 ? .estimated : .other
         } catch let err as ProviderError {
-            let noSignal = err == .offline || err == .timeout
+            let wait = err == .offline || err == .timeout || err == .signInAgain
             updateWaiting(e.id) { f in
                 f.error = err.message
-                if err.isRetryable {
-                    // Being offline is not the photo's fault.
-                    if !noSignal { f.attempts += 1 }
+                if err.isRetryable || wait {
+                    // No signal or an ended sign-in is not the photo's fault.
+                    if !wait { f.attempts += 1 }
                     if f.attempts >= Self.maxAttempts {
                         f.error = "Automatic retries paused. Retry or enter the meal manually."
                     }
@@ -165,7 +196,7 @@ public final class EstimationQueue: @unchecked Sendable {
                     f.status = .failed
                 }
             }
-            return noSignal ? .stop : .other
+            return wait ? .stop : .other
         } catch {
             return .other
         }

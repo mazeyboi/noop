@@ -139,7 +139,7 @@ struct RootTabView: View {
             if coachEnabled {
                 tab(CoachView(), "Coach", "sparkles", path: $tabPaths[3], scrollSignal: scrollTop[3]).tag(3)
             }
-            if !coachEnabled { ExtrasFoodTab().tag(3) } // fork: Food takes Coach's slot when Coach is off (EXTRAS_PATCHES.md)
+            if !coachEnabled { tab(FoodLogScreen(), "Food", "fork.knife", path: $tabPaths[3], scrollSignal: scrollTop[3]).tag(3) } // fork: Food takes Coach's slot when Coach is off (EXTRAS_PATCHES.md)
             moreTab(path: $tabPaths[4], scrollSignal: scrollTop[4]).tag(4)
         }
         .tint(StrandPalette.accent)
@@ -379,8 +379,9 @@ struct RootTabView: View {
                     withAnimation(Self.sheetEase) { quickAction = picked }
                 }
             }
-            .presentationDetents([.height(344)])
+            .presentationDetents([.height(410)]) // fork: 344 upstream, one row more (EXTRAS_PATCHES.md)
             .presentationDragIndicator(.hidden)
+        case .food: QuickFoodLog() // fork: food log (EXTRAS_PATCHES.md)
         case .live:
             quickScreen(LiveView())
         case .workout:
@@ -474,7 +475,7 @@ struct RootTabView: View {
                     MoreRow("Compare", "rectangle.split.2x1.fill", .compare)
                 }
                 moreSection("Body") {
-                    ExtrasMoreRow() // fork: food log (EXTRAS_PATCHES.md)
+                    if coachEnabled { MoreRow("Food", "fork.knife", .foodLog) } // fork: food log (EXTRAS_PATCHES.md)
                     MoreRow("Live", "waveform.path.ecg", .live)
                     MoreRow("Workouts", "figure.run", .workouts)
                     MoreRow("Lift Log", "dumbbell.fill", .liftLog)
@@ -604,6 +605,7 @@ private enum MoreDestination: Hashable {
     case live, workouts, liftLog, health, labBook, stress, breathe, intervals, rhythm
     case fusedRecord, appleHealth, miBand, dataSources, backupSync, shortcutsExport, noopLimitations
     case alarms, automations, testCentre, siriShortcuts, powerSaving, settings
+    case foodLog // fork: food log (EXTRAS_PATCHES.md)
 
     @ViewBuilder var destination: some View {
         switch self {
@@ -635,6 +637,7 @@ private enum MoreDestination: Hashable {
         case .siriShortcuts:   SiriShortcutsSettingsView()
         case .powerSaving:     PowerSavingView()
         case .settings:        SettingsView()
+        case .foodLog:         FoodLogScreen() // fork: food log (EXTRAS_PATCHES.md)
         }
     }
 }
@@ -694,6 +697,7 @@ private struct MoreRow: View {
 /// route to existing screens. `Identifiable` so it drives `.sheet(item:)`.
 private enum QuickAction: Int, Identifiable {
     case menu, live, workout, journal, breathe
+    case food // fork: food log (EXTRAS_PATCHES.md)
     var id: Int { rawValue }
 }
 
@@ -721,6 +725,7 @@ private struct QuickActionSheet: View {
                 .padding(.bottom, 10)
 
             VStack(spacing: 8) {
+                row("Log food", icon: "fork.knife", tint: StrandPalette.chargeColor) { onPick(.food) } // fork: food log (EXTRAS_PATCHES.md)
                 row("Live HR", icon: "waveform.path.ecg", tint: StrandPalette.metricRose) { onPick(.live) }
                 row("Start workout", icon: "figure.run", tint: StrandPalette.effortColor) { onPick(.workout) }
                 row("Log journal", icon: "square.and.pencil", tint: StrandPalette.accent) { onPick(.journal) }

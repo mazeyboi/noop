@@ -7,7 +7,15 @@ final class StubProvider: FoodVisionProvider, @unchecked Sendable {
     var results: [Result<FoodEstimate, ProviderError>]
     private(set) var calls = 0
     var onCall: ((Int) -> Void)?
-    init(_ results: [Result<FoodEstimate, ProviderError>]) { self.results = results }
+    var replies: [Result<String, ProviderError>]
+    private(set) var replyCalls = 0
+    init(_ results: [Result<FoodEstimate, ProviderError>], replies: [Result<String, ProviderError>] = []) {
+        self.results = results; self.replies = replies
+    }
+    func reply(system: String, text: String, image: Data?, schema: ReplySchema) async throws -> String {
+        replyCalls += 1
+        return try (replies.isEmpty ? .failure(.server(500)) : replies.removeFirst()).get()
+    }
     func estimate(_ r: EstimateRequest) async throws -> FoodEstimate {
         calls += 1
         onCall?(calls)
@@ -46,6 +54,19 @@ final class EstimationQueueTests: XCTestCase {
 
     func queue(_ p: StubProvider?) -> EstimationQueue {
         EstimationQueue(store: store, photos: photos, provider: { p })
+    }
+
+    func test_ended_chatgpt_sign_in_leaves_every_photo_waiting() async throws {
+        let first = try pendingPhoto(), second = try pendingPhoto()
+        let p = StubProvider([.failure(.signInAgain)])
+        let queue = EstimationQueue(store: store, photos: photos, provider: { p })
+        await queue.runPending()
+        XCTAssertEqual(p.calls, 1, "asking again for the next photo can't help")
+        for e in [first, second] {
+            let now = try XCTUnwrap(store.entry(id: e.id))
+            XCTAssertEqual(now.status, .pending)
+            XCTAssertEqual(now.attempts, 0)
+        }
     }
 
     func test_no_provider_keeps_pending_with_hint() async throws {

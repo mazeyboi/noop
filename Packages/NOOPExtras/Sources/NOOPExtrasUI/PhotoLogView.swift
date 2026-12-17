@@ -5,122 +5,106 @@ import StrandDesign
 import SwiftUI
 import UIKit
 
-/// Save a photo immediately. Both online and deferred estimates require explicit review.
+/// Camera, then the estimate, then the check: the photo is saved and read as soon as it is taken. Nothing counts
+/// before it is confirmed.
 struct PhotoLogView: View {
-    @ObservedObject var app = ExtrasApp.shared
-    @Environment(\.dismiss) var dismiss
+    @ObservedObject private var app = ExtrasApp.shared
+    @Environment(\.dismiss) private var dismiss
     @State private var image: UIImage?
     @State private var showCamera = false
     @State private var pickerItem: PhotosPickerItem?
-    @State private var hint = ""
-    @State private var meal = MealType.suggested(for: Date())
-    @State private var at = Date()
-    @State private var working = false
-    @State private var autoOpened = false
+    @State private var cameraOpened = false
     @State private var result: FoodEntry?
-    @State private var loadError: String?
-    @State private var initialized = false
+    @State private var problem: String?
+    @State private var other: FoodSheet?
+
+    private var hasCamera: Bool { UIImagePickerController.isSourceTypeAvailable(.camera) }
 
     var body: some View {
         if let result {
             EntryEditView(entry: result)
+        } else if let other {
+            other.screen
         } else {
             capture
         }
     }
 
     private var capture: some View {
-        Form {
-            Section {
+        ScrollView {
+            VStack(spacing: NoopMetrics.sectionGap) {
                 if let image {
-                    Image(uiImage: image).resizable().scaledToFit().frame(maxHeight: 260).frame(maxWidth: .infinity)
-                }
-                HStack {
-                    if UIImagePickerController.isSourceTypeAvailable(.camera) {
-                        Button { showCamera = true } label: { Label(image == nil ? "Take photo" : "Retake", systemImage: "camera") }
-                            .buttonStyle(.borderless)
+                    Image(uiImage: image).resizable().scaledToFit()
+                        .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+                        .accessibilityLabel("Your meal photo")
+                    HStack(spacing: 12) {
+                        ProgressView()
+                        Text(app.provider() == nil ? "Saving…" : "Reading your meal…").font(StrandFont.headline)
+                            .foregroundStyle(StrandPalette.textPrimary)
                     }
-                    Spacer()
-                    PhotosPicker(selection: $pickerItem, matching: .images) { Label("Library", systemImage: "photo.on.rectangle") }
-                        .buttonStyle(.borderless)
-                }
-            }
-            if let loadError {
-                Text(loadError).foregroundStyle(StrandPalette.statusCritical)
-            }
-            Section("Hint (optional)") {
-                TextField("about 200 g rice, cooked in butter, half eaten…", text: $hint, axis: .vertical)
-            }
-            Section {
-                Picker("Meal", selection: $meal) { ForEach(MealType.allCases) { Text($0.title).tag($0) } }
-                DatePicker("Time", selection: $at)
-            }
-            if app.provider() == nil {
-                Section {
-                    Text("Save the photo and enter amounts yourself, or set up AI in settings to estimate it later.")
-                        .font(StrandFont.caption).foregroundStyle(StrandPalette.textSecondary)
-                }
-            }
-            Section {
-                Button {
-                    guard let image else { return }
-                    loadError = nil
-                    working = true
-                    Task {
-                        let e = await app.logPhoto(image, hint: hint, meal: meal, at: at)
-                        working = false
-                        if let e, !e.deleted {
-                            result = e
-                        } else {
-                            loadError = app.banner ?? "Couldn’t open this photo. Try again."
-                        }
+                    Text("You can close this. The photo is saved and waits in the list.")
+                        .font(StrandFont.footnote).foregroundStyle(StrandPalette.textTertiary)
+                } else {
+                    if let problem { Text(problem).font(StrandFont.subhead).foregroundStyle(StrandPalette.statusCritical) }
+                    if hasCamera {
+                        NoopButton("Take a photo", systemImage: "camera.fill", kind: .primary, fullWidth: true) { showCamera = true }
                     }
-                } label: {
-                    HStack {
-                        Spacer()
-                        if working { ProgressView() }
-                        else { Text(app.provider() == nil ? "Save photo" : "Estimate meal") }
-                        Spacer()
+                    PhotosPicker(selection: $pickerItem, matching: .images) {
+                        Label("Choose a photo", systemImage: "photo.on.rectangle")
+                    }
+                    .buttonStyle(NoopButtonStyle(.secondary, fullWidth: true))
+                    LogCard(padding: 12) {
+                        LogLink(title: "Search for a food", icon: "magnifyingglass") { other = .search }
+                        Divider().opacity(0.4)
+                        LogLink(title: "Scan a barcode", icon: "barcode.viewfinder") { other = .scan }
+                        Divider().opacity(0.4)
+                        LogLink(title: "Drinks", icon: "cup.and.saucer") { other = .drinks }
+                        Divider().opacity(0.4)
+                        LogLink(title: "Saved meals", icon: "star") { other = .savedMeals }
                     }
                 }
-                .disabled(image == nil || working)
-            } footer: {
-                Text(working
-                     ? "You can close this screen and review the photo later in the log."
-                     : "Your chosen AI provider receives the photo, hint, meal and time. Only confirmed entries count.").font(StrandFont.caption)
             }
+            .padding(NoopMetrics.screenHPadding)
         }
-        .disabled(working)
-        .navigationTitle("Photo")
+        .background(StrandPalette.surfaceBase.ignoresSafeArea())
+        .navigationTitle("Log food")
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar { ToolbarItem(placement: .cancellationAction) { Button(working ? "Close" : "Cancel") { dismiss() } } }
-        .fullScreenCover(isPresented: $showCamera) {
-            CameraPicker(image: $image).ignoresSafeArea()
-                .onAppear { pickerItem = nil; loadError = nil }
-        }
+        .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } } }
+        .fullScreenCover(isPresented: $showCamera) { CameraPicker(image: $image).ignoresSafeArea() }
         .task(id: pickerItem) {
             guard let item = pickerItem else { return }
-            image = nil
-            loadError = nil
             let data = try? await item.loadTransferable(type: Data.self)
             guard !Task.isCancelled else { return }
-            image = data.flatMap { UIImage(data: $0) }
-            loadError = image == nil ? "Couldn’t read this photo. Choose another or take a new one." : nil
+            if let picked = data.flatMap(UIImage.init(data:)) { image = picked } else { fail("Couldn't read this photo. Choose another.") }
         }
-        .onAppear {
-            guard !initialized else { return }
-            initialized = true
-            at = app.logTime
-            meal = MealType.suggested(for: at)
+        .onChange(of: image) { _, taken in
+            guard let taken else { return }
+            problem = nil
+            // Its own task: closing the sheet must not stop the photo from being saved and read.
+            Task {
+                let at = app.logTime
+                if let e = await app.logPhoto(taken, hint: "", meal: MealType.suggested(for: at), at: at) {
+                    if e.deleted { dismiss() } else { result = e }
+                } else {
+                    fail(app.banner ?? "Couldn't save this photo. Try again.")
+                    app.banner = nil
+                }
+            }
         }
         .task {
             // Straight to the camera (one tap fewer). The short wait lets the sheet finish presenting:
             // a cover presented mid-transition is dropped.
-            guard !autoOpened, image == nil, UIImagePickerController.isSourceTypeAvailable(.camera) else { return }
-            autoOpened = true
+            guard hasCamera, !cameraOpened else { return }
+            cameraOpened = true
             try? await Task.sleep(nanoseconds: 500_000_000)
-            if !Task.isCancelled, image == nil, pickerItem == nil { showCamera = true }
+            if !Task.isCancelled, image == nil, other == nil, pickerItem == nil { showCamera = true }
         }
+    }
+
+    private func fail(_ why: String) {
+        problem = why
+        image = nil
+        pickerItem = nil
     }
 }
 
@@ -150,196 +134,330 @@ struct CameraPicker: UIViewControllerRepresentable {
     }
 }
 
-/// Review or edit one entry. Any change marks it `edited` (Oliver's values win over the AI's).
+/// Check a meal before it counts, or change one that does. Any change marks it `edited`, and edits win over the AI.
 struct EntryEditView: View {
-    @ObservedObject var app = ExtrasApp.shared
-    @Environment(\.dismiss) var dismiss
-    @State var entry: FoodEntry
-    @State private var retrying = false
-    @State private var saveError: String?
-    @State private var original: FoodEntry?
-    @State private var saveMealName = ""
+    @ObservedObject private var app = ExtrasApp.shared
+    @Environment(\.dismiss) private var dismiss
+    @State private var entry: FoodEntry
+    @State private var original: FoodEntry
+    @State private var photo: UIImage?
+    @State private var share = 1.0
+    @State private var editing: EntryItem?
+    @State private var showMore: Bool
+    @State private var hint: String
+    @State private var working = false
+    @State private var problem: String?
+    @State private var mealName = ""
     @State private var askMealName = false
     @State private var mealStatus = ""
+
+    init(entry: FoodEntry) {
+        _entry = State(initialValue: entry)
+        _original = State(initialValue: entry)
+        _showMore = State(initialValue: entry.status == .logged)
+        _hint = State(initialValue: entry.hint ?? "")
+    }
 
     private var isDraft: Bool { entry.status != .logged }
     private var canSave: Bool { !entry.items.isEmpty && entry.items.allSatisfy(\.isValidPortion) }
 
     var body: some View {
-        Form {
-            if let img = app.photo(for: entry) {
-                Section { Image(uiImage: img).resizable().scaledToFit().frame(maxHeight: 220).frame(maxWidth: .infinity) }
-            }
-            if isDraft && !entry.needsReview {
-                Section {
-                    Text(entry.error ?? "Waiting for an estimate.").foregroundStyle(StrandPalette.statusWarning)
-                    if entry.photoId != nil && app.provider() != nil && entry.items.isEmpty {
-                        Button(retrying ? "Estimating…" : "Retry estimate") {
-                            retrying = true
-                            Task {
-                                await app.retry(entry)
-                                reloadEntry()
-                                retrying = false
-                            }
-                        }
-                    }
-                    Text("Add items below to log this meal manually.").font(StrandFont.caption)
+        ScrollView {
+            VStack(spacing: NoopMetrics.sectionGap) {
+                if let photo {
+                    Image(uiImage: photo).resizable().scaledToFill().frame(height: 200).frame(maxWidth: .infinity)
+                        .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+                        .accessibilityLabel("Your meal photo")
                 }
+                if isDraft && !entry.needsReview { unread }
+                if !entry.items.isEmpty { total }
+                items
+                if let problem { Text(problem).font(StrandFont.subhead).foregroundStyle(StrandPalette.statusCritical) }
+                more
             }
-            if !entry.items.isEmpty {
-                Section(entry.needsReview ? "Estimate · awaiting confirmation" : "Total") {
-                    NutrientSummary(n: entry.totals)
-                    if let c = entry.confidence, entry.aiOriginal != nil {
-                        Label("AI confidence · \(c.rawValue)", systemImage: c == .low ? "exclamationmark.triangle" : "sparkles")
-                            .foregroundStyle(c == .low ? StrandPalette.statusWarning : StrandPalette.textSecondary)
-                        if let note = entry.note { Text(note).font(StrandFont.caption) }
-                        if isDraft && c == .low {
-                            Text("Check the ingredients and portions carefully.").font(StrandFont.caption)
-                        }
-                    }
-                }
-            }
-            Section {
-                Picker("Meal", selection: $entry.meal) { ForEach(MealType.allCases) { Text($0.title).tag($0) } }
-                DatePicker("Time", selection: $entry.at)
-            }
-            Section(entry.needsReview ? "Tap to adjust portions or nutrients" : "Items") {
-                ForEach($entry.items) { $item in ItemEditor(item: $item) }
-                    .onDelete { entry.items.remove(atOffsets: $0) }
-                Button { entry.items.append(EntryItem(name: "", grams: nil, nutrients: .zero)) } label: {
-                    Label("Add item", systemImage: "plus")
-                }
-            }
-            Section {
-                if !entry.items.isEmpty && !canSave {
-                    Text("Check each name, weight and nutrient amount.").foregroundStyle(StrandPalette.statusWarning)
-                }
-                if let saveError { Text(saveError).foregroundStyle(StrandPalette.statusCritical) }
-                if !isDraft {
-                    Button("Save") { save() }.bold().disabled(!canSave)
-                    Button("Save as a meal…") { askMealName = true }.disabled(!canSave)
-                    if !mealStatus.isEmpty { Text(mealStatus).font(StrandFont.caption) }
-                }
-                Button(isDraft ? "Discard photo entry" : "Delete entry", role: .destructive) { app.delete(entry); dismiss() }
+            .padding(NoopMetrics.screenHPadding)
+        }
+        .background(StrandPalette.surfaceBase.ignoresSafeArea())
+        .safeAreaInset(edge: .bottom) {
+            if isDraft || entry != original {
+                NoopButton(isDraft ? "Log this meal" : "Save", systemImage: "checkmark", kind: .primary, fullWidth: true) { save() }
+                    .disabled(!canSave || working)
+                    .padding(NoopMetrics.screenHPadding)
+                    .background(StrandPalette.surfaceBase)
             }
         }
-        .disabled(retrying)
-        .navigationTitle(entry.needsReview ? "Check estimate" : "Entry")
+        .navigationTitle(entry.needsReview ? "Is this right?" : "Meal")
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .cancellationAction) { Button(isDraft ? "Later" : "Cancel") { dismiss() } }
-            if isDraft {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Confirm and log") { save() }.disabled(!canSave || retrying)
+        .toolbar { ToolbarItem(placement: .cancellationAction) { Button(isDraft ? "Later" : "Close") { dismiss() } } }
+        .onAppear { if photo == nil { photo = app.photo(for: entry) } }
+        // The photo can be read while this is open, for example right after signing in.
+        .onChange(of: app.entries) { _, _ in if isDraft, entry.items.isEmpty, !working { reload() } }
+        .sheet(item: $editing) { item in
+            NavigationStack {
+                ItemEditor(item: item, isNew: !entry.items.contains { $0.id == item.id }) { changed in
+                    entry.items.removeAll { $0.id == item.id && changed == nil }
+                    guard let changed else { return }
+                    if let i = entry.items.firstIndex(where: { $0.id == item.id }) { entry.items[i] = changed }
+                    else { entry.items.append(changed) }
                 }
             }
+            .tint(StrandPalette.accent)
         }
-        .onAppear { if original == nil { original = entry } }
-        .alert("Save as meal", isPresented: $askMealName) {
-            TextField("Name", text: $saveMealName)
+        .alert("Save as a meal", isPresented: $askMealName) {
+            TextField("Name", text: $mealName)
             Button("Save") {
-                let name = saveMealName.isEmpty ? entry.title : saveMealName
-                do { try app.store.save(SavedMeal(name: name, items: entry.items)); mealStatus = "Saved as the meal “\(name)”." }
+                let name = mealName.isEmpty ? entry.title : mealName
+                do { try app.store.save(SavedMeal(name: name, items: entry.items)); mealStatus = "Saved as \(name)." }
                 catch { mealStatus = "Couldn't save the meal: \(error.localizedDescription)" }
             }
             Button("Cancel", role: .cancel) {}
         }
     }
 
-    func reloadEntry() {
-        if let e = try? app.store.entry(id: entry.id) { entry = e; original = e }
+    private var unread: some View {
+        LogCard {
+            if app.provider() == nil {
+                Text("The photo is saved. Sign in to have it read, or add the food yourself below.")
+                    .font(StrandFont.subhead).foregroundStyle(StrandPalette.textPrimary)
+                ChatGPTButton()
+            } else {
+                Text(entry.error ?? "Waiting to be read.").font(StrandFont.subhead).foregroundStyle(StrandPalette.statusWarning)
+                if entry.photoId != nil, entry.items.isEmpty {
+                    NoopButton(working ? "Reading your meal…" : "Try again", systemImage: "arrow.clockwise",
+                               kind: .secondary, fullWidth: true) {
+                        work { await app.retry(entry); return nil }
+                    }
+                    .disabled(working)
+                }
+            }
+        }
     }
 
-    func save() {
+    private var total: some View {
+        LogCard {
+            NutrientSummary(n: entry.totals)
+            if isDraft {
+                Text("How much did you eat?").font(StrandFont.subhead).foregroundStyle(StrandPalette.textSecondary)
+                Picker("How much did you eat?", selection: Binding(get: { share }, set: { new in
+                    entry.items = EntryItem.scaled(entry.items, by: new / share)
+                    share = new
+                })) {
+                    Text("1/4").tag(0.25)
+                    Text("1/2").tag(0.5)
+                    Text("3/4").tag(0.75)
+                    Text("All").tag(1.0)
+                }
+                .pickerStyle(.segmented)
+            }
+            if isDraft, entry.confidence == .low {
+                Label(entry.note ?? "The AI is unsure. Check the food and the weight.", systemImage: "exclamationmark.triangle")
+                    .font(StrandFont.footnote).foregroundStyle(StrandPalette.statusWarning)
+            }
+        }
+    }
+
+    private var items: some View {
+        LogCard(padding: 18) {
+            Text("Tap to change").strandOverline()
+            VStack(spacing: 0) {
+                ForEach(entry.items) { item in
+                    Button { editing = item } label: { row(item) }.buttonStyle(LogPressStyle()).padding(.vertical, 8)
+                    Divider().opacity(0.4)
+                }
+                LogLink(title: "Add a food", icon: "plus") { editing = EntryItem(name: "", grams: nil, nutrients: .zero) }
+            }
+        }
+    }
+
+    private func row(_ item: EntryItem) -> some View {
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(item.name).font(StrandFont.body).foregroundStyle(StrandPalette.textPrimary).lineLimit(2)
+                Text(source(item)).font(StrandFont.footnote).foregroundStyle(StrandPalette.textTertiary).lineLimit(1)
+            }
+            Spacer(minLength: 8)
+            VStack(alignment: .trailing, spacing: 2) {
+                if let grams = item.grams {
+                    Text(grams.gramsText).font(StrandFont.headline).foregroundStyle(StrandPalette.textPrimary)
+                }
+                Text(item.nutrients.kcal.kcalText).font(StrandFont.footnote).foregroundStyle(StrandPalette.textSecondary)
+            }
+            .monospacedDigit()
+            if !item.isValidPortion {
+                Image(systemName: "exclamationmark.triangle").foregroundStyle(StrandPalette.statusWarning)
+                    .accessibilityLabel("Check the name, weight and numbers")
+            }
+        }
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
+    }
+
+    private func source(_ item: EntryItem) -> String {
+        switch item.source(food: app.food(id: item.foodId), ai: entry.aiOriginal) {
+        case .database(let name): return "Food table: \(name)"
+        case .ai: return "AI estimate"
+        case .you: return "Your numbers"
+        }
+    }
+
+    private var more: some View {
+        LogCard(padding: 18) {
+            DisclosureGroup("More", isExpanded: $showMore) {
+                VStack(alignment: .leading, spacing: NoopMetrics.gap) {
+                    Picker("Meal", selection: $entry.meal) { ForEach(MealType.allCases) { Text($0.title).tag($0) } }
+                        .pickerStyle(.segmented)
+                    DatePicker("Time", selection: $entry.at, in: ...max(Date(), original.at))
+                    if entry.needsReview, app.provider() != nil {
+                        TextField("What did the AI miss? Cooked in butter…", text: $hint, axis: .vertical)
+                            .textFieldStyle(.roundedBorder)
+                        NoopButton(working ? "Reading your meal…" : "Read it again", systemImage: "arrow.clockwise",
+                                   kind: .secondary, fullWidth: true) {
+                            work { await app.estimateAgain(entry, hint: hint) }
+                        }
+                        .disabled(working || hint.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    }
+                    if !isDraft {
+                        NoopButton("Save as a meal", systemImage: "star", kind: .secondary, fullWidth: true) { askMealName = true }
+                            .disabled(!canSave)
+                        if !mealStatus.isEmpty { Text(mealStatus).font(StrandFont.footnote) }
+                    }
+                    NoopButton(isDraft ? "Discard" : "Delete", systemImage: "trash", kind: .destructive, fullWidth: true) {
+                        app.delete(entry)
+                        dismiss()
+                    }
+                    .disabled(working)
+                }
+                .padding(.top, NoopMetrics.gap)
+            }
+            .font(StrandFont.body)
+            .foregroundStyle(StrandPalette.textPrimary)
+        }
+    }
+
+    /// Runs one estimate and shows its result. The meal and time chosen here are kept.
+    private func work(_ job: @escaping () async -> String?) {
+        working = true
+        problem = nil
+        Task {
+            problem = await job()
+            if problem == nil { reload() }
+            working = false
+        }
+    }
+
+    private func reload() {
+        guard var fresh = try? app.store.entry(id: entry.id) else { return }
+        if entry.meal != original.meal { fresh.meal = entry.meal }
+        if entry.at != original.at { fresh.at = entry.at }
+        original = fresh
+        entry = fresh
+        share = 1
+    }
+
+    private func save() {
         guard canSave else { return }
         do {
             if isDraft {
                 guard try app.store.confirmPhoto(entry) else {
-                    saveError = "This entry changed. Close it and open the latest version."
+                    problem = "This entry changed. Close it and open it again."
                     return
                 }
-                app.reload()
-            } else if let original, original != entry {
+            } else {
                 if original.items != entry.items { entry.edited = true }
                 try app.store.save(entry)
-                app.reload()
             }
+            app.reload()
             dismiss()
         } catch {
-            saveError = "Couldn’t save this entry. \(error.localizedDescription)"
+            problem = "Couldn't save this entry. \(error.localizedDescription)"
         }
     }
 }
 
+/// One food: its name, weight and numbers. A new weight scales every number with it.
 struct ItemEditor: View {
-    @Binding var item: EntryItem
-    @State private var expanded = false
+    @Environment(\.dismiss) private var dismiss
+    @State private var item: EntryItem
+    /// The portion the numbers belong to, so typing "150" one digit at a time always scales from the same start.
+    @State private var base: EntryItem
+    @State private var grams: Double
     @State private var showFoods = false
-    @State private var lookupFailed = false
+    @State private var problem: String?
+    private let isNew: Bool
+    /// The changed item, or nil to remove it.
+    private let onDone: (EntryItem?) -> Void
+
+    init(item: EntryItem, isNew: Bool, onDone: @escaping (EntryItem?) -> Void) {
+        _item = State(initialValue: item)
+        _base = State(initialValue: item)
+        _grams = State(initialValue: item.grams ?? 0)
+        self.isNew = isNew
+        self.onDone = onDone
+    }
 
     var body: some View {
-        DisclosureGroup(isExpanded: $expanded) {
-            if let grams = item.grams, grams > 0 {
-                Button("Look up nutrition for this portion") { showFoods = true }
-                    .buttonStyle(.borderless)
-                if lookupFailed {
-                    Text("Check the weight or choose another food.").foregroundStyle(StrandPalette.statusWarning)
-                }
-                Button("Adjust portion (\(grams.gramsText))") {
-                    scaleTarget = NumberInput.text(grams)
-                    askScale = true
-                }
-                .buttonStyle(.borderless)
-            } else {
-                Button("Set weight…") { scaleTarget = ""; askScale = true }
-            }
-            NumberRow("kcal", value: $item.nutrients.kcal)
-            NumberRow("Protein g", value: $item.nutrients.proteinG)
-            NumberRow("Carbs g", value: $item.nutrients.carbsG)
-            NumberRow("Fat g", value: $item.nutrients.fatG)
-            NumberRow("Fibre g", value: $item.nutrients.fiberG)
-            NumberRow("Caffeine mg", value: $item.nutrients.caffeineMg)
-            NumberRow("Alcohol g", value: $item.nutrients.alcoholG)
-        } label: {
-            VStack(alignment: .leading) {
+        LogForm {
+            Section {
                 TextField("Name", text: $item.name)
-                Text([item.grams?.gramsText, item.nutrients.kcal.kcalText].compactMap { $0 }.joined(separator: " · "))
-                    .font(StrandFont.caption).foregroundStyle(StrandPalette.textSecondary).monospacedDigit()
+                NumberRow("Weight g", value: $grams)
+                Button("Find it in the food table") { showFoods = true }.disabled(grams <= 0)
+                if let problem { Text(problem).font(StrandFont.footnote).foregroundStyle(StrandPalette.statusWarning) }
+            }
+            Section("In this portion") {
+                number("kcal", \.kcal)
+                number("Protein g", \.proteinG)
+                number("Carbs g", \.carbsG)
+                number("Fat g", \.fatG)
+                number("Fibre g", \.fiberG)
+                number("Caffeine mg", \.caffeineMg)
+                number("Alcohol g", \.alcoholG)
+            }
+            if !isNew {
+                Section { Button("Remove", role: .destructive) { onDone(nil); dismiss() } }
             }
         }
-        .onAppear { if item.name.isEmpty { expanded = true } }
+        .navigationTitle(isNew ? "Add a food" : "Change")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+            ToolbarItem(placement: .confirmationAction) {
+                Button("Done") { onDone(item); dismiss() }
+                    .disabled(!item.isValidPortion || (grams <= 0 && item.grams != nil))
+            }
+        }
+        .onChange(of: grams) { _, g in weigh(g) }
         .sheet(isPresented: $showFoods) {
             NavigationStack {
                 FoodSearchView(query: item.name) { food in
                     if let matched = item.usingFood(food) {
                         item = matched
-                        lookupFailed = false
+                        base = matched
+                        problem = nil
                     } else {
-                        lookupFailed = true
+                        problem = "That food doesn't fit this weight. Check it or choose another."
                     }
                 }
             }
-        }
-        .alert("New weight (g)", isPresented: $askScale) {
-            TextField("grams", text: $scaleTarget).keyboardType(.decimalPad)
-            Button("Apply") { if let adjusted { item = adjusted } }
-                .disabled(adjusted == nil)
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text(item.grams == nil ? "Set the weight for the amounts entered." : "Calories and all nutrients will scale together.")
+            .tint(StrandPalette.accent)
         }
     }
 
-    private var adjusted: EntryItem? {
-        guard let grams = NumberInput.parse(scaleTarget), grams > 0, grams <= 10_000 else { return nil }
-        if item.grams != nil { return item.portion(grams: grams) }
-        var copy = item
-        copy.grams = grams
-        return copy
+    private func weigh(_ g: Double) {
+        guard g > 0 else { return }
+        if let from = base.grams, from > 0 {
+            var scaled = EntryItem.scaled([base], by: g / from)[0]
+            scaled.name = item.name
+            item = scaled
+        }
+        item.grams = g
     }
 
-    @State private var askScale = false
-    @State private var scaleTarget = ""
+    private func number(_ label: String, _ key: WritableKeyPath<Nutrients, Double>) -> some View {
+        NumberRow(label, value: Binding(get: { item.nutrients[keyPath: key] }, set: {
+            item.nutrients[keyPath: key] = $0
+            base = item
+        }))
+    }
 }
 
 /// A number field that updates its value on every keystroke (a decimal pad has no Return key, and a
@@ -376,14 +494,15 @@ struct NutrientSummary: View {
     let n: Nutrients
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(n.kcal.kcalText).font(StrandFont.headline)
+            Text(n.kcal.kcalText).font(StrandFont.rounded(28)).foregroundStyle(StrandPalette.textPrimary)
             Text("Protein \(n.proteinG.gramsText) · Carbs \(n.carbsG.gramsText) · Fat \(n.fatG.gramsText)")
-                .font(StrandFont.caption)
+                .font(StrandFont.subhead).foregroundStyle(StrandPalette.textSecondary)
             if n.caffeineMg > 0 || n.alcoholG > 0 {
                 Text([n.caffeineMg > 0 ? "Caffeine \(Int(n.caffeineMg)) mg" : nil, n.alcoholG > 0 ? "Alcohol \(n.alcoholG.gramsText)" : nil]
-                    .compactMap { $0 }.joined(separator: " · ")).font(StrandFont.caption)
+                    .compactMap { $0 }.joined(separator: " · ")).font(StrandFont.subhead).foregroundStyle(StrandPalette.textSecondary)
             }
         }
+        .accessibilityElement(children: .combine)
     }
 }
 #endif

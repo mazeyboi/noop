@@ -32,7 +32,7 @@ struct FoodSearchView: View {
     }
 
     var body: some View {
-        List {
+        LogForm {
             if !mine.isEmpty {
                 Section(query.isEmpty ? "Favourites and recent" : "Yours") { ForEach(mine) { row($0) } }
             }
@@ -106,7 +106,7 @@ struct AmountView: View {
     var amountG: Double { useServings ? servings * (food.servingG ?? 100) : grams }
 
     var body: some View {
-        Form {
+        LogForm {
             Section {
                 Text(food.displayName).font(StrandFont.headline)
                 // Saved at once: it used to be lost unless you also tapped Log.
@@ -184,7 +184,7 @@ struct CustomFoodView: View {
     @State private var saveError = ""
 
     var body: some View {
-        Form {
+        LogForm {
             Section {
                 TextField("Name", text: $name)
                 TextField("Brand (optional)", text: $brand)

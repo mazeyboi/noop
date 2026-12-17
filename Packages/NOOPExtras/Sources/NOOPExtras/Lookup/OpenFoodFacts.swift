@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 import GRDB
 
 /// Open Food Facts lookups, straight from the phone (no account, no key). Barcode results are cached
