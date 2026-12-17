@@ -236,16 +236,10 @@ struct EntryEditView: View {
             NutrientSummary(n: entry.totals)
             if isDraft {
                 Text("How much did you eat?").font(StrandFont.subhead).foregroundStyle(StrandPalette.textSecondary)
-                Picker("How much did you eat?", selection: Binding(get: { share }, set: { new in
+                SegmentedPillControl([0.25, 0.5, 0.75, 1], selection: Binding(get: { share }, set: { new in
                     entry.items = EntryItem.scaled(entry.items, by: new / share)
                     share = new
-                })) {
-                    Text("1/4").tag(0.25)
-                    Text("1/2").tag(0.5)
-                    Text("3/4").tag(0.75)
-                    Text("All").tag(1.0)
-                }
-                .pickerStyle(.segmented)
+                }), fillsAvailableWidth: true) { [0.25: "1/4", 0.5: "1/2", 0.75: "3/4"][$0] ?? "All" }
             }
             if isDraft, entry.confidence == .low {
                 Label(entry.note ?? "The AI is unsure. Check the food and the weight.", systemImage: "exclamationmark.triangle")
@@ -255,14 +249,16 @@ struct EntryEditView: View {
     }
 
     private var items: some View {
-        LogCard(padding: 18) {
-            Text("Tap to change").strandOverline()
-            VStack(spacing: 0) {
-                ForEach(entry.items) { item in
-                    Button { editing = item } label: { row(item) }.buttonStyle(LogPressStyle()).padding(.vertical, 8)
-                    Divider().opacity(0.4)
+        VStack(spacing: 8) {
+            LogHead("Tap to change").padding(.horizontal, 2)
+            LogCard(padding: 14) {
+                VStack(spacing: 0) {
+                    ForEach(entry.items) { item in
+                        Button { editing = item } label: { row(item) }.buttonStyle(LogPressStyle()).padding(.vertical, 8)
+                        Divider().opacity(0.4)
+                    }
+                    LogLink(title: "Add a food", icon: "plus") { editing = EntryItem(name: "", grams: nil, nutrients: .zero) }
                 }
-                LogLink(title: "Add a food", icon: "plus") { editing = EntryItem(name: "", grams: nil, nutrients: .zero) }
             }
         }
     }
@@ -276,7 +272,7 @@ struct EntryEditView: View {
             Spacer(minLength: 8)
             VStack(alignment: .trailing, spacing: 2) {
                 if let grams = item.grams {
-                    Text(grams.gramsText).font(StrandFont.headline).foregroundStyle(StrandPalette.textPrimary)
+                    Text(grams.gramsText).font(StrandFont.number(17)).foregroundStyle(StrandPalette.textPrimary)
                 }
                 Text(item.nutrients.kcal.kcalText).font(StrandFont.footnote).foregroundStyle(StrandPalette.textSecondary)
             }
@@ -292,7 +288,7 @@ struct EntryEditView: View {
 
     private func source(_ item: EntryItem) -> String {
         switch item.source(food: app.food(id: item.foodId), ai: entry.aiOriginal) {
-        case .database(let name): return "Food table: \(name)"
+        case .database(let name): return name
         case .ai: return "AI estimate"
         case .you: return "Your numbers"
         }
@@ -401,7 +397,7 @@ struct ItemEditor: View {
                 Button("Find it in the food table") { showFoods = true }.disabled(grams <= 0)
                 if let problem { Text(problem).font(StrandFont.footnote).foregroundStyle(StrandPalette.statusWarning) }
             }
-            Section("In this portion") {
+            LogSection("In this portion") {
                 number("kcal", \.kcal)
                 number("Protein g", \.proteinG)
                 number("Carbs g", \.carbsG)

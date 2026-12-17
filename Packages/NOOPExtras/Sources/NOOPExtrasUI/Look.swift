@@ -41,6 +41,70 @@ struct LogForm<Content: View>: View {
     }
 }
 
+/// The small heading above a group, like the ones on NOOP's Today.
+struct LogHead: View {
+    let title: LocalizedStringKey
+    var trailing: String?
+    init(_ title: LocalizedStringKey, trailing: String? = nil) { self.title = title; self.trailing = trailing }
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline) {
+            Text(title).font(StrandFont.overline).tracking(1.6).textCase(.uppercase)
+            Spacer()
+            if let trailing { Text(trailing).font(StrandFont.caption).textCase(nil).monospacedDigit() }
+        }
+        .foregroundStyle(StrandPalette.textTertiary)
+        .accessibilityAddTraits(.isHeader)
+    }
+}
+
+/// A form section under such a heading.
+struct LogSection<Content: View>: View {
+    let title: LocalizedStringKey
+    @ViewBuilder let content: () -> Content
+    init(_ title: LocalizedStringKey, @ViewBuilder content: @escaping () -> Content) { self.title = title; self.content = content }
+    var body: some View { Section(content: content, header: { LogHead(title) }) }
+}
+
+/// A tappable card row: mark, title over a line of detail, value, chevron. The same row as "Your cards" on Today.
+struct LogRow<Mark: View>: View {
+    let title: String
+    let detail: String
+    var detailColor: Color = StrandPalette.textTertiary
+    var value = ""
+    var tint: Color?
+    @ViewBuilder let mark: () -> Mark
+    let action: () -> Void
+    @AppStorage(CardAppearancePrefs.opacityKey) private var opacityPercent = CardAppearancePrefs.defaultPercent
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 12) {
+                mark().frame(width: 30, height: 30).accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(title).font(StrandFont.overlineScaled(11)).tracking(1.0).textCase(.uppercase)
+                        .foregroundStyle(StrandPalette.textPrimary).lineLimit(1)
+                    Text(detail).font(StrandFont.caption).foregroundStyle(detailColor).lineLimit(2)
+                }
+                Spacer(minLength: 8)
+                Text(value).font(StrandFont.number(17)).foregroundStyle(StrandPalette.textPrimary)
+                Image(systemName: "chevron.right").font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(StrandPalette.textTertiary).accessibilityHidden(true)
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 11)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(NoopPanelSurface(tint: tint, cornerRadius: 20,
+                                         surfaceOpacity: max(0, min(1, Double(opacityPercent) / 100))))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(LogPressStyle())
+        .accessibilityElement(children: .ignore)
+        .accessibilityAddTraits(.isButton)
+        .accessibilityLabel([title, detail, value].filter { !$0.isEmpty }.joined(separator: ", "))
+    }
+}
+
 /// A row that leads somewhere, like the rows in NOOP's More tab.
 struct LogLink: View {
     let title: LocalizedStringKey
@@ -87,18 +151,18 @@ struct PhotoThumb: View {
             if let image {
                 Image(uiImage: image).resizable().scaledToFill()
             } else {
-                Image(systemName: "camera").foregroundStyle(StrandPalette.textSecondary)
+                Image(systemName: "camera").font(StrandFont.caption).foregroundStyle(StrandPalette.textSecondary)
             }
         }
-        .frame(width: 44, height: 44)
-        .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+        .frame(width: 30, height: 30)
+        .clipShape(Circle())
         .accessibilityHidden(true)
         .task(id: photoId) {
             if let known = Self.cache.object(forKey: photoId as NSString) { image = known; return }
             let path = ExtrasApp.shared.photos.url(id: photoId).path
             let small = await Task.detached(priority: .userInitiated) { () -> UIImage? in
                 guard let full = UIImage(contentsOfFile: path), full.size.width > 0, full.size.height > 0 else { return nil }
-                let scale = 132 / min(full.size.width, full.size.height)
+                let scale = 90 / min(full.size.width, full.size.height)
                 return full.preparingThumbnail(of: CGSize(width: full.size.width * scale, height: full.size.height * scale))
             }.value
             if let small { Self.cache.setObject(small, forKey: photoId as NSString) }

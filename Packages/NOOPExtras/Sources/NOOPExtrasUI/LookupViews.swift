@@ -34,14 +34,14 @@ struct FoodSearchView: View {
     var body: some View {
         LogForm {
             if !mine.isEmpty {
-                Section(query.isEmpty ? "Favourites and recent" : "Yours") { ForEach(mine) { row($0) } }
+                LogSection(query.isEmpty ? "Favourites and recent" : "Yours") { ForEach(mine) { row($0) } }
             }
             if !query.isEmpty {
-                Section("Generic foods") {
+                LogSection("Generic foods") {
                     ForEach(local) { row($0) }
                     if local.isEmpty { Text("No match").foregroundStyle(StrandPalette.textTertiary) }
                 }
-                Section("Open Food Facts") {
+                LogSection("Open Food Facts") {
                     if online.isEmpty {
                         Button(onlineState.isEmpty ? "Search Open Food Facts" : onlineState) { Task { await searchOnline() } }
                     }
@@ -113,7 +113,7 @@ struct AmountView: View {
                 Toggle("Favourite", isOn: Binding(get: { food.favourite },
                                                   set: { food.favourite = $0; try? app.store.save(food) }))
             }
-            Section("Amount") {
+            LogSection("Amount") {
                 if let s = food.servingG, s > 0 {
                     Picker("Unit", selection: $useServings) {
                         Text("Grams").tag(false)
@@ -128,7 +128,7 @@ struct AmountView: View {
                 }
                 Picker("Meal", selection: $meal) { ForEach(MealType.allCases) { Text($0.title).tag($0) } }
             }
-            Section("This amount") { NutrientSummary(n: food.per100.per100(toGrams: amountG)) }
+            LogSection("This amount") { NutrientSummary(n: food.per100.per100(toGrams: amountG)) }
             Section {
                 Button("Log") { log() }.bold().disabled(amountG <= 0)
             }
@@ -190,7 +190,7 @@ struct CustomFoodView: View {
                 TextField("Brand (optional)", text: $brand)
                 if let barcode { LabeledContent("Barcode", value: barcode) }
             }
-            Section("Per 100 g (from the label)") {
+            LogSection("Per 100 g (from the label)") {
                 NumberRow("kcal", value: $per100.kcal)
                 NumberRow("Protein g", value: $per100.proteinG)
                 NumberRow("Carbs g", value: $per100.carbsG)

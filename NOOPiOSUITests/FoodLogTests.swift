@@ -8,10 +8,15 @@ final class FoodLogTests: XCTestCase {
     func testCheckAndLogAMeal() {
         continueAfterFailure = false
         let app = launch()
+        XCTAssertTrue(app.tabBars.buttons["Food"].firstMatch.waitForExistence(timeout: 60))
+        Thread.sleep(forTimeInterval: 5)
+        shoot(app, "0-today")              // NOOP's own page, to hold ours up against
+        app.swipeUp()
+        shoot(app, "0-today-cards")
         app.tabBars.buttons["Food"].firstMatch.tap()
         let photo = app.buttons["Photo of your meal"].firstMatch
         XCTAssertTrue(photo.waitForExistence(timeout: 30))
-        Thread.sleep(forTimeInterval: 4)   // the gauge fills
+        Thread.sleep(forTimeInterval: 4)   // the rings fill
         shoot(app, "1-food")
 
         let draft = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Chicken breast")).firstMatch
@@ -35,16 +40,16 @@ final class FoodLogTests: XCTestCase {
         XCTAssertTrue(log.waitForNonExistence(timeout: 10))
         Thread.sleep(forTimeInterval: 2)
         shoot(app, "6-logged")
-        XCTAssertFalse(app.staticTexts["CHECK AND LOG"].exists)
+        XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label ==[c] %@", "Check and log")).firstMatch.exists)
     }
 
     @MainActor
     func testTheOtherPagesOpen() {
         continueAfterFailure = false
-        for (row, title) in [("Medicine, weight & notes", "Medicine & notes"), ("Food settings", "Food settings")] {
+        for (row, title) in [("Medicine & notes", "Medicine & notes"), ("Food settings", "Food settings")] {
             let app = launch()
             app.tabBars.buttons["Food"].firstMatch.tap()
-            let button = app.buttons[row].firstMatch
+            let button = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", row)).firstMatch
             XCTAssertTrue(button.waitForExistence(timeout: 30))
             for _ in 0..<4 where !button.isHittable { app.swipeUp() }
             button.tap()
@@ -57,6 +62,16 @@ final class FoodLogTests: XCTestCase {
         app.tabBars.buttons["Food"].firstMatch.tap()
         let photo = app.buttons["Photo of your meal"].firstMatch
         XCTAssertTrue(photo.waitForExistence(timeout: 30))
+        app.buttons["Add food"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["Scan a barcode"].firstMatch.waitForExistence(timeout: 10))
+        shoot(app, "8-add-menu")
+        app.buttons["Search for a food"].firstMatch.tap()
+        XCTAssertTrue(app.navigationBars.firstMatch.waitForExistence(timeout: 10))
+        shoot(app, "8-search")
+        app.terminate()
+        app.launch()
+        app.tabBars.buttons["Food"].firstMatch.tap()
+        XCTAssertTrue(photo.waitForExistence(timeout: 30))
         photo.tap()
         XCTAssertTrue(app.navigationBars["Log food"].waitForExistence(timeout: 10))
         shoot(app, "8-log-food")
@@ -66,7 +81,7 @@ final class FoodLogTests: XCTestCase {
     private func launch() -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments = ["-AppleLanguages", "(en)", "-AppleLocale", "en_GB", "--demo-seed", "--demo-food",
-                               "-noop.coachEnabled", "NO"]
+                               "-noop.coachEnabled", "NO", "-theme.appearance", "dark"]
         app.launch()
         return app
     }

@@ -18,7 +18,7 @@ struct QuickAddView: View {
                 TextField("What was it? (optional)", text: $name)
                 Picker("Meal", selection: $meal) { ForEach(MealType.allCases) { Text($0.title).tag($0) } }
             }
-            Section("Optional") {
+            LogSection("Optional") {
                 NumberRow("Protein g", value: $n.proteinG)
                 NumberRow("Carbs g", value: $n.carbsG)
                 NumberRow("Fat g", value: $n.fatG)

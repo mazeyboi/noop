@@ -37,7 +37,7 @@ struct ExtrasSettingsView: View {
                 }
                 if !targetsStatus.isEmpty { Text(targetsStatus).font(StrandFont.caption) }
             } header: {
-                Text("Daily targets")
+                LogHead("Daily targets")
             } footer: {
                 if app.targets == nil {
                     Text("No targets saved yet. These numbers are only a suggestion: change them and tap Save targets.")
@@ -52,7 +52,7 @@ struct ExtrasSettingsView: View {
                 SyncStatusRow()
                 Button("Restore food and health logs…", role: .destructive) { confirmRestore = true }
             } header: {
-                Text("Soma")
+                LogHead("Soma")
             } footer: {
                 Text("Syncs only on your home network. The token comes from Soma.")
             }
@@ -73,7 +73,7 @@ struct ExtrasSettingsView: View {
                             Text("They never reach the server unless you edit the entries again.")
                         }
                 } header: {
-                    Text("Rejected by the server (\(quarantined.count))")
+                    LogHead("Rejected by the server (\(quarantined.count))")
                 } footer: {
                     Text("These records were skipped so the rest could sync. Editing an entry sends it again.")
                 }
@@ -102,11 +102,11 @@ struct ExtrasSettingsView: View {
                         Button("Reset to defaults", role: .destructive) { drinks = Drinks.defaults; saveDrinks() }
                     }
             } header: {
-                Text("Drinks quick add")
+                LogHead("Drinks quick add")
             } footer: {
                 Text("Swipe a drink left to remove it.")
             }
-            Section("About") {
+            LogSection("About") {
                 Text(GenericFoods.attribution).font(StrandFont.caption)
                 Text(ExtrasResources.openFoodFactsAttribution).font(StrandFont.caption)
                 Text("Food log: part of a personal fork of NOOP (PolyForm Noncommercial 1.0.0).").font(StrandFont.caption)
@@ -215,7 +215,7 @@ struct PhotoReadingSection: View {
                                value: app.providerSettings.flatMap { $0.kind == .chatgpt ? nil : $0.kind.displayName } ?? "")
             }
         } header: {
-            Text("Meal photos")
+            LogHead("Meal photos")
         }
     }
 }
@@ -242,7 +242,7 @@ struct ProviderSettingsView: View {
                 if let note = kind?.privacyNote { Text(note) }
             }
             if let kind {
-                Section("API key") {
+                LogSection("API key") {
                     SecureField(app.secrets.get(ProviderFactory.keyName(kind)) == nil
                                 ? (kind.needsKey ? "Paste key" : "Key (optional for a local server)")
                                 : "Saved. Paste to replace", text: $key)

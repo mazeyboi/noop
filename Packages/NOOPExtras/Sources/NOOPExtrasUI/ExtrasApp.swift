@@ -14,6 +14,7 @@ public final class ExtrasApp: ObservableObject {
     @Published public private(set) var entries: [FoodEntry] = []
     @Published public private(set) var totals = DayTotals(logged: .zero, pendingCount: 0)
     @Published public private(set) var targets: Targets?
+    @Published private(set) var plannedDoses: (done: Int, total: Int) = (0, 0)
     @Published public private(set) var lastSync: SyncReport?
     @Published public private(set) var syncing = false
     @Published public private(set) var estimating = false
@@ -84,11 +85,23 @@ public final class ExtrasApp: ObservableObject {
         reload()
     }
 
+    func pick(_ date: Date) {
+        let calendar = Calendar.current
+        shiftDay(calendar.dateComponents([.day], from: day, to: calendar.startOfDay(for: date)).day ?? 0)
+    }
+
+    /// Why nothing reaches Soma. Silent until the server is set up, and while it works.
+    var syncProblem: String? {
+        guard secrets.get(SyncConfig.tokenKey) != nil else { return nil }
+        return (lastSync?.error ?? lastSync?.healthError)?.message
+    }
+
     public func reload() {
         guard let store else { return }
         entries = (try? store.entries(on: day)) ?? []
         totals = (try? store.dayTotals(on: day)) ?? DayTotals(logged: .zero, pendingCount: 0)
         targets = try? store.targets()
+        plannedDoses = (try? store.healthDay(on: day))?.planned ?? (0, 0)
     }
 
     public func estimatePending() async {

@@ -128,6 +128,10 @@ final class HealthLogTests: XCTestCase {
         let a = try store.saveHealth(HealthEntry(product: product, slot: "AM", at: now, status: .taken))
         let b = try store.saveHealth(HealthEntry(product: product, slot: nil, at: now, status: .taken))
         XCTAssertNotEqual(a.id, b.id)
+        XCTAssertEqual(start.planned.done, 0)
+        let after = try store.healthDay(on: now).planned   // the extra dose is not one of the two planned ones
+        XCTAssertEqual(after.done, 1)
+        XCTAssertEqual(after.total, 2)
         let fixes = #"[{"id":"\#(a.id)","fix":{"status":"skipped","at":"2026-12-17T11:30:00Z"}}]"#
         transport.replies = [reply(fixes), reply(fixes)]
         _ = await engine.syncAll(force: true)

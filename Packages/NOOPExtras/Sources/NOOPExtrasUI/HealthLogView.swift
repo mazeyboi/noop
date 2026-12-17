@@ -49,7 +49,7 @@ struct HealthLogView: View {
                 .font(StrandFont.subhead)
                 doseSection(.medicine, day)
                 doseSection(.supplement, day)
-                Section("Weight, notes and symptoms") {
+                LogSection("Weight, notes and symptoms") {
                     Button { editing = HealthEntry(type: .weight, at: app.logTime) } label: {
                         Label("Log weight", systemImage: "scalemass")
                     }
@@ -147,7 +147,7 @@ struct HealthLogView: View {
                 Text(showPlan ? "No products in the saved list" : "No phone entries").foregroundStyle(StrandPalette.textSecondary)
             }
         } header: {
-            Text(kind == .medicine ? "Medicine" : "Supplements")
+            LogHead(kind == .medicine ? "Medicine" : "Supplements")
         }
     }
 

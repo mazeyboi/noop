@@ -174,6 +174,13 @@ public struct HealthDay: Sendable {
     public let refreshedAt: Date?
     public let reviewDate: Date?
 
+    /// Doses on today's plan, and how many of them have an entry. Extra doses don't count.
+    public var planned: (done: Int, total: Int) {
+        let plan = products.flatMap { p in p.plannedSlots.map { (p.id, $0) } }
+        let done = plan.filter { id, slot in entries.contains { $0.value.productID == id && $0.value.slot == slot } }
+        return (done.count, plan.count)
+    }
+
     /// Every dose survives grouping, including extras and products since removed from the list.
     public func doses(_ kind: ProductKind) -> [DoseRow] {
         var logged = entries.filter { $0.value.kind == kind }

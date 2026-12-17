@@ -43,34 +43,40 @@ public struct QuickFoodLog: View {
     }
 }
 
-/// Everything below the title of the Food screen. The app puts it in its own page frame and hands over its own
-/// liquid gauge (StrandiOS/App/FoodLogScreen.swift); both live in the app target.
+/// One of NOOP's rings, drawn by the app: with the number inside it, or as the small mark of a row.
+public struct FoodGauge {
+    public let value: Double
+    public let goal: Double
+    public let tint: Color
+    public let diameter: CGFloat
+    public let showsNumber: Bool
+}
+
+/// The Food screen, put together like NOOP's Today: day and round buttons on top, rings, then headings with rows.
+/// The app puts it in its own page frame and hands over its rings, which live in the app target
+/// (StrandiOS/App/FoodLogScreen.swift).
 public struct FoodLogContent<Gauge: View>: View {
     @ObservedObject private var app = ExtrasApp.shared
     @State private var sheet: FoodSheet?
     @State private var showPhoto = false
-    @State private var fill: Double = 0
-    private let gauge: (Double) -> Gauge
+    @State private var showCalendar = false
+    @AppStorage(CardAppearancePrefs.opacityKey) private var opacityPercent = CardAppearancePrefs.defaultPercent
+    private let gauge: (FoodGauge) -> Gauge
 
-    public init(@ViewBuilder gauge: @escaping (Double) -> Gauge) { self.gauge = gauge }
+    public init(@ViewBuilder gauge: @escaping (FoodGauge) -> Gauge) { self.gauge = gauge }
 
     public var body: some View {
-        VStack(alignment: .leading, spacing: NoopMetrics.sectionGap) {
+        VStack(alignment: .leading, spacing: 12) {
             if let error = app.startupError {
                 LogCard { Text(error).font(StrandFont.body).foregroundStyle(StrandPalette.statusCritical) }
             } else {
-                LogDayBar()
-                hero
-                actions
+                header.padding(.bottom, 8)
+                rings
+                photoRow
                 notices
                 waiting
-                logged
-                LogCard(padding: 12) {
-                    LogLink(title: "Medicine, weight & notes", icon: "heart.text.square") { sheet = .health }
-                    Divider().opacity(0.4)
-                    LogLink(title: "Food settings", icon: "gearshape") { sheet = .settings }
-                }
-                SyncStatusRow()
+                meals
+                health
             }
         }
         .sheet(item: $sheet, onDismiss: { app.reload() }) { s in
@@ -82,89 +88,75 @@ public struct FoodLogContent<Gauge: View>: View {
         .onAppear {
             app.refreshDay()
             app.reload()
-            withAnimation(.easeOut(duration: 0.9)) { fill = fraction }
         }
-        .onChange(of: fraction) { _, now in withAnimation(.easeOut(duration: 0.9)) { fill = now } }
         .task { await app.estimatePending() }
     }
 
-    // MARK: the day so far
+    // MARK: day and buttons
 
-    private var eaten: Nutrients { app.totals.logged }
-    private var goal: Double { app.targets?.kcal ?? 0 }
-    private var fraction: Double { goal > 0 ? min(1, eaten.kcal / goal) : 0 }
-
-    private var hero: some View {
-        LogCard {
-            VStack(spacing: NoopMetrics.cardInnerSpacing) {
-                ZStack {
-                    gauge(fill).frame(width: 184, height: 184)
-                    VStack(spacing: 2) {
-                        CountUpText(value: eaten.kcal, format: { String(Int($0.rounded())) },
-                                    font: StrandFont.rounded(40, weight: .bold), color: StrandPalette.textPrimary)
-                            .shadow(color: .black.opacity(0.5), radius: 6, y: 1)
-                        Text(goal > 0 ? "of \(Int(goal)) kcal" : "kcal")
-                            .font(StrandFont.subhead).foregroundStyle(StrandPalette.textSecondary)
+    private var header: some View {
+        HStack(spacing: 10) {
+            Button { showCalendar = true } label: {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Food").font(StrandFont.rounded(28)).foregroundStyle(StrandPalette.textPrimary)
+                    HStack(spacing: 4) {
+                        Text(dayLine)
+                        Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold)).accessibilityHidden(true)
                     }
-                    .allowsHitTesting(false)
+                    .font(StrandFont.caption).foregroundStyle(StrandPalette.textSecondary)
                 }
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel("Calories eaten")
-                .accessibilityValue(goal > 0 ? "\(Int(eaten.kcal)) of \(Int(goal))" : "\(Int(eaten.kcal))")
-                if goal > 0 {
-                    let left = goal - eaten.kcal
-                    Text(left >= 0 ? "\(Int(left.rounded())) kcal left" : "\(Int((-left).rounded())) kcal over")
-                        .font(StrandFont.footnote).foregroundStyle(StrandPalette.textTertiary)
-                }
-                HStack(spacing: 14) {
-                    macro("Protein", eaten.proteinG, app.targets?.proteinG)
-                    macro("Carbs", eaten.carbsG, app.targets?.carbsG)
-                    macro("Fat", eaten.fatG, app.targets?.fatG)
-                }
-                if eaten.caffeineMg > 0 || eaten.alcoholG > 0 {
-                    Text([eaten.caffeineMg > 0 ? "Caffeine \(Int(eaten.caffeineMg)) mg" : nil,
-                          eaten.alcoholG > 0 ? "Alcohol \(eaten.alcoholG.gramsText)" : nil]
-                        .compactMap { $0 }.joined(separator: " · "))
-                        .font(StrandFont.footnote).foregroundStyle(StrandPalette.textTertiary)
-                }
+                .contentShape(Rectangle())
             }
-            .frame(maxWidth: .infinity)
+            .buttonStyle(.plain)
+            .accessibilityLabel("Food, \(dayLine). Tap to pick a day.")
+            .popover(isPresented: $showCalendar) {
+                DatePicker("", selection: Binding(get: { app.day }, set: { app.pick($0); showCalendar = false }),
+                           in: ...Date(), displayedComponents: [.date])
+                    .datePickerStyle(.graphical).labelsHidden().padding(12)
+                    .frame(minWidth: 320, minHeight: 360)
+                    .presentationCompactAdaptation(.popover)
+            }
+            Spacer(minLength: 0)
+            round(Button { sheet = .settings } label: { symbol("gearshape") }.accessibilityLabel("Food settings"))
+            round(addMenu)
         }
     }
 
-    private func macro(_ name: LocalizedStringKey, _ grams: Double, _ target: Double?) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(name).font(StrandFont.footnote).foregroundStyle(StrandPalette.textSecondary)
-            Text("\(Int(grams.rounded())) g").font(StrandFont.headline).foregroundStyle(StrandPalette.textPrimary).monospacedDigit()
-            if let target, target > 0 {
-                ProgressView(value: min(max(grams, 0), target), total: target).tint(StrandPalette.accent)
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .accessibilityElement(children: .combine)
+    private var dayLine: String {
+        let calendar = Calendar.current
+        let date = app.day.formatted(.dateTime.weekday(.wide).day().month(.wide))
+        if calendar.isDateInToday(app.day) { return "Today, \(date)" }
+        return calendar.isDateInYesterday(app.day) ? "Yesterday, \(date)" : date
     }
 
-    // MARK: logging
+    private func symbol(_ name: String) -> some View {
+        Image(systemName: name).font(.system(size: 15, weight: .bold)).foregroundStyle(StrandPalette.textPrimary)
+            .frame(width: NoopMetrics.compactControlSize, height: NoopMetrics.compactControlSize)
+    }
 
-    private var actions: some View {
-        VStack(spacing: NoopMetrics.gap) {
-            NoopButton("Photo of your meal", systemImage: "camera.fill", kind: .primary, fullWidth: true) { showPhoto = true }
-            HStack(spacing: NoopMetrics.gap) {
-                NoopButton("Find", systemImage: "magnifyingglass", kind: .secondary, fullWidth: true) { sheet = .search }
-                NoopButton("Drink", systemImage: "cup.and.saucer.fill", kind: .secondary, fullWidth: true) { sheet = .drinks }
-                Menu {
-                    Button("Scan a barcode", systemImage: "barcode.viewfinder") { sheet = .scan }
-                    Button("Saved meals", systemImage: "star") { sheet = .savedMeals }
-                    Button("Just calories", systemImage: "plus") { sheet = .quickAdd }
-                    Menu("Copy from the day before") { copyButtons(daysAgo: 1) }
-                    Menu("Copy from a week ago") { copyButtons(daysAgo: 7) }
-                } label: {
-                    Label("More", systemImage: "ellipsis")
-                }
-                .menuStyle(.button)
-                .buttonStyle(NoopButtonStyle(.secondary, fullWidth: true))
-            }
+    /// The round glass of Today's header buttons, with the same stand-in before iOS 26.
+    private func round(_ button: some View) -> some View {
+        button.nativeLiquidGlassButtonChrome {
+            button.buttonStyle(LogPressStyle())
+                .background(.ultraThinMaterial, in: Circle())
+                .overlay(Circle().strokeBorder(.white.opacity(0.16), lineWidth: 0.8))
         }
+    }
+
+    private var addMenu: some View {
+        Menu {
+            Button("Search for a food", systemImage: "magnifyingglass") { sheet = .search }
+            Button("Drink", systemImage: "cup.and.saucer") { sheet = .drinks }
+            Button("Scan a barcode", systemImage: "barcode.viewfinder") { sheet = .scan }
+            Button("Saved meals", systemImage: "star") { sheet = .savedMeals }
+            Button("Just calories", systemImage: "number") { sheet = .quickAdd }
+            Menu("Copy from the day before") { copyButtons(daysAgo: 1) }
+            Menu("Copy from a week ago") { copyButtons(daysAgo: 7) }
+        } label: {
+            symbol("plus")
+        }
+        .menuStyle(.button)
+        .accessibilityLabel("Add food")
     }
 
     private func copyButtons(daysAgo: Int) -> some View {
@@ -173,27 +165,89 @@ public struct FoodLogContent<Gauge: View>: View {
         }
     }
 
+    // MARK: the day so far
+
+    private var eaten: Nutrients { app.totals.logged }
+    private var cardOpacity: Double { max(0, min(1, Double(opacityPercent) / 100)) }
+
+    private var rings: some View {
+        VStack(spacing: 12) {
+            HStack(alignment: .top, spacing: 4) {
+                ring("Calories", eaten.kcal, app.targets?.kcal, "kcal", StrandPalette.metricAmber)
+                ring("Protein", eaten.proteinG, app.targets?.proteinG, "g", StrandPalette.metricCyan)
+                ring("Carbs", eaten.carbsG, app.targets?.carbsG, "g", StrandPalette.chargeColor)
+                ring("Fat", eaten.fatG, app.targets?.fatG, "g", StrandPalette.metricRose)
+            }
+            if eaten.caffeineMg > 0 || eaten.alcoholG > 0 {
+                Text([eaten.caffeineMg > 0 ? "Caffeine \(Int(eaten.caffeineMg)) mg" : nil,
+                      eaten.alcoholG > 0 ? "Alcohol \(eaten.alcoholG.gramsText)" : nil]
+                    .compactMap { $0 }.joined(separator: " · "))
+                    .font(StrandFont.caption).foregroundStyle(StrandPalette.textTertiary)
+            }
+        }
+        .padding(.vertical, NoopMetrics.space4)
+        .padding(.horizontal, NoopMetrics.space3)
+        .frame(maxWidth: .infinity)
+        .background(NoopPanelSurface(cornerRadius: 26, elevated: true, surfaceOpacity: cardOpacity))
+    }
+
+    private func ring(_ name: String, _ value: Double, _ goal: Double?, _ unit: String, _ tint: Color) -> some View {
+        let goal = goal ?? 0
+        return VStack(spacing: 5) {
+            gauge(FoodGauge(value: value, goal: goal, tint: tint, diameter: 72, showsNumber: true))
+            Text(name).font(StrandFont.overline).tracking(1.0).textCase(.uppercase)
+                .foregroundStyle(StrandPalette.textSecondary).lineLimit(1).minimumScaleFactor(0.7)
+            Text(goal > 0 ? "of \(Int(goal)) \(unit)" : unit)
+                .font(StrandFont.caption).foregroundStyle(StrandPalette.textTertiary).lineLimit(1).minimumScaleFactor(0.7)
+        }
+        .frame(maxWidth: .infinity)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(name)
+        .accessibilityValue(goal > 0 ? "\(Int(value.rounded())) of \(Int(goal)) \(unit)" : "\(Int(value.rounded())) \(unit)")
+    }
+
+    /// The way in. Same quiet row as "Start session" under the rings on Today.
+    private var photoRow: some View {
+        Button { showPhoto = true } label: {
+            HStack(spacing: 10) {
+                Image(systemName: "camera.fill").font(.system(size: 14, weight: .semibold)).foregroundStyle(StrandPalette.accent)
+                Text("Photo of your meal").font(StrandFont.subhead).foregroundStyle(StrandPalette.textPrimary)
+                Spacer(minLength: 8)
+                Image(systemName: "chevron.right").font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(StrandPalette.textTertiary)
+            }
+            .padding(.horizontal, 14)
+            .frame(minHeight: 48)
+            .background(NoopPanelSurface(cornerRadius: 18, surfaceOpacity: cardOpacity))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(LogPressStyle())
+        .accessibilityLabel("Photo of your meal")
+    }
+
     @ViewBuilder private var notices: some View {
         if let banner = app.banner {
-            notice(Text(banner), button: "OK") { app.banner = nil }
+            notice(banner, button: "OK") { app.banner = nil }
         }
         if app.undoable != nil {
-            notice(Text("Entry deleted."), button: "Undo") { app.undoDelete() }
+            notice("Entry deleted.", button: "Undo") { app.undoDelete() }
         }
         if app.entries.contains(where: { $0.status != .logged && !$0.needsReview && $0.items.isEmpty }), app.provider() == nil {
-            notice(Text("Your photos are saved. Sign in with ChatGPT to have them read."), button: "Set up") { sheet = .settings }
+            notice("Your photos are saved. Sign in with ChatGPT to have them read.", button: "Set up") { sheet = .settings }
+        }
+        if let problem = app.syncProblem {
+            notice(problem, button: "Try again") { Task { await app.sync(force: true) } }
         }
     }
 
-    private func notice(_ text: Text, button: LocalizedStringKey, action: @escaping () -> Void) -> some View {
-        LogCard {
-            HStack {
-                text.font(StrandFont.subhead).foregroundStyle(StrandPalette.textPrimary)
-                Spacer(minLength: 8)
-                Button(button, action: action).font(StrandFont.headline).foregroundStyle(StrandPalette.accent)
-                    .frame(minHeight: 44)
-            }
+    private func notice(_ text: String, button: LocalizedStringKey, action: @escaping () -> Void) -> some View {
+        HStack {
+            Text(text).font(StrandFont.caption).foregroundStyle(StrandPalette.textSecondary)
+            Spacer(minLength: 8)
+            Button(button, action: action).font(StrandFont.subhead).foregroundStyle(StrandPalette.accent).frame(minHeight: 44)
         }
+        .padding(.horizontal, 14)
+        .background(NoopPanelSurface(cornerRadius: 18, surfaceOpacity: cardOpacity))
     }
 
     // MARK: the list
@@ -201,99 +255,85 @@ public struct FoodLogContent<Gauge: View>: View {
     @ViewBuilder private var waiting: some View {
         let drafts = app.entries.filter { $0.status != .logged }
         if !drafts.isEmpty {
-            LogCard(padding: 18) {
-                Text("Check and log").strandOverline()
+            VStack(spacing: 8) {
+                head("Check and log")
                 rows(drafts)
             }
         }
     }
 
-    private var logged: some View {
+    @ViewBuilder private var meals: some View {
         let done = app.entries.filter { $0.status == .logged }
-        return LogCard(padding: 18) {
-            if done.isEmpty {
-                Text("Nothing logged yet").font(StrandFont.subhead).foregroundStyle(StrandPalette.textTertiary)
+        if done.isEmpty {
+            VStack(spacing: 8) {
+                head("Meals")
+                Text("Nothing logged yet").font(StrandFont.caption).foregroundStyle(StrandPalette.textTertiary)
+                    .frame(maxWidth: .infinity, alignment: .leading).padding(14)
+                    .background(NoopPanelSurface(cornerRadius: 20, surfaceOpacity: cardOpacity))
             }
-            ForEach(MealType.allCases) { meal in
-                let items = done.filter { $0.meal == meal }
-                if !items.isEmpty {
-                    HStack {
-                        Text(meal.title).strandOverline()
-                        Spacer()
-                        Text(items.reduce(0) { $0 + $1.totals.kcal }.kcalText)
-                            .font(StrandFont.footnote).foregroundStyle(StrandPalette.textTertiary).monospacedDigit()
-                    }
+        }
+        ForEach(MealType.allCases) { meal in
+            let items = done.filter { $0.meal == meal }
+            if !items.isEmpty {
+                VStack(spacing: 8) {
+                    head(LocalizedStringKey(meal.title), items.reduce(0) { $0 + $1.totals.kcal }.kcalText)
                     rows(items)
                 }
             }
         }
     }
 
+    private var health: some View {
+        VStack(spacing: 8) {
+            head("Health log")
+            let planned = app.plannedDoses
+            LogRow(title: "Medicine & notes",
+                   detail: planned.total > 0 ? "\(planned.done) of \(planned.total) doses logged" : "Medicine, weight, symptoms",
+                   tint: StrandPalette.accent) {
+                gauge(FoodGauge(value: Double(planned.done), goal: Double(planned.total), tint: StrandPalette.accent,
+                                diameter: 30, showsNumber: false))
+            } action: { sheet = .health }
+        }
+    }
+
+    private func head(_ title: LocalizedStringKey, _ trailing: String? = nil) -> some View {
+        LogHead(title, trailing: trailing).padding(.horizontal, 2).padding(.top, 4)
+    }
+
     private func rows(_ entries: [FoodEntry]) -> some View {
-        VStack(spacing: 0) {
-            ForEach(entries) { e in
-                Button { sheet = .edit(e) } label: { EntryRow(entry: e) }
-                    .buttonStyle(LogPressStyle())
-                    .contextMenu {
-                        Button("Delete", systemImage: "trash", role: .destructive) { app.delete(e) }
-                    }
-                    .padding(.vertical, 6)
-                if e.id != entries.last?.id { Divider().opacity(0.4) }
-            }
+        ForEach(entries) { e in
+            LogRow(title: e.title, detail: e.detail, detailColor: e.detailColor,
+                   value: e.status == .logged || e.needsReview ? e.totals.kcal.kcalText : "",
+                   tint: StrandPalette.metricAmber) {
+                if let photo = e.photoId {
+                    PhotoThumb(photoId: photo)
+                } else {   // how much of the day's calories this was
+                    gauge(FoodGauge(value: e.totals.kcal, goal: app.targets?.kcal ?? 0, tint: StrandPalette.metricAmber,
+                                    diameter: 30, showsNumber: false))
+                }
+            } action: { sheet = .edit(e) }
+                .contextMenu {
+                    Button("Delete", systemImage: "trash", role: .destructive) { app.delete(e) }
+                }
         }
     }
 }
 
-struct EntryRow: View {
-    let entry: FoodEntry
-    var body: some View {
-        HStack(spacing: 12) {
-            if let photo = entry.photoId {
-                PhotoThumb(photoId: photo)
-            } else {
-                Image(systemName: icon).font(.system(size: 17, weight: .semibold)).foregroundStyle(StrandPalette.accent)
-                    .frame(width: 44, height: 44)
-                    .background(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(StrandPalette.surfaceInset))
-                    .accessibilityHidden(true)
-            }
-            VStack(alignment: .leading, spacing: 2) {
-                Text(entry.title).font(StrandFont.body).foregroundStyle(StrandPalette.textPrimary).lineLimit(1)
-                Text(subtitle).font(StrandFont.footnote).foregroundStyle(subtitleColor).lineLimit(2)
-            }
-            Spacer(minLength: 8)
-            if entry.status == .logged || entry.needsReview {
-                Text(entry.totals.kcal.kcalText).font(StrandFont.subhead.weight(.semibold))
-                    .foregroundStyle(entry.status == .logged ? StrandPalette.textPrimary : StrandPalette.textTertiary).monospacedDigit()
-            }
-        }
-        .contentShape(Rectangle())
-        .accessibilityElement(children: .combine)
-    }
-
-    private var icon: String {
-        switch entry.method {
-        case .photo_ai: return "camera"
-        case .barcode: return "barcode"
-        case .search: return "fork.knife"
-        case .quick_add: return "plus"
-        case .custom: return "square.and.pencil"
-        }
-    }
-
-    private var subtitle: String {
-        switch entry.status {
+private extension FoodEntry {
+    var detail: String {
+        switch status {
         case .pending:
-            if entry.needsReview { return entry.confidence == .low ? "Unsure. Please check it" : "Tap to check and log" }
-            return entry.error ?? "Waiting to be read"
-        case .failed: return entry.error ?? "Couldn't read the photo. Tap to try again."
-        case .logged: return entry.at.formatted(date: .omitted, time: .shortened)
+            if needsReview { return confidence == .low ? "Unsure. Please check it" : "Tap to check and log" }
+            return error ?? "Waiting to be read"
+        case .failed: return error ?? "Couldn't read the photo. Tap to try again."
+        case .logged: return at.formatted(date: .omitted, time: .shortened)
         }
     }
 
-    private var subtitleColor: Color {
-        switch entry.status {
-        case .logged: return StrandPalette.textSecondary
-        case .pending: return entry.needsReview ? StrandPalette.statusWarning : StrandPalette.textSecondary
+    var detailColor: Color {
+        switch status {
+        case .logged: return StrandPalette.textTertiary
+        case .pending: return needsReview ? StrandPalette.statusWarning : StrandPalette.textTertiary
         case .failed: return StrandPalette.statusCritical
         }
     }
