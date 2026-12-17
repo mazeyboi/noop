@@ -4,11 +4,10 @@ import StrandDesign
 import SwiftUI
 
 enum FoodSheet: Identifiable {
-    case photo, scan, search, quickAdd, drinks, savedMeals, settings, health
+    case scan, search, quickAdd, drinks, savedMeals, settings, health
     case edit(FoodEntry)
     var id: String {
         switch self {
-        case .photo: return "photo"
         case .scan: return "scan"
         case .search: return "search"
         case .quickAdd: return "quick"
@@ -22,7 +21,6 @@ enum FoodSheet: Identifiable {
 
     @ViewBuilder var screen: some View {
         switch self {
-        case .photo: PhotoLogView()
         case .scan: BarcodeLogView()
         case .search: FoodSearchView()
         case .quickAdd: QuickAddView()
@@ -50,6 +48,7 @@ public struct QuickFoodLog: View {
 public struct FoodLogContent<Gauge: View>: View {
     @ObservedObject private var app = ExtrasApp.shared
     @State private var sheet: FoodSheet?
+    @State private var showPhoto = false
     @State private var fill: Double = 0
     private let gauge: (Double) -> Gauge
 
@@ -76,6 +75,9 @@ public struct FoodLogContent<Gauge: View>: View {
         }
         .sheet(item: $sheet, onDismiss: { app.reload() }) { s in
             NavigationStack { s.screen }.tint(StrandPalette.accent)
+        }
+        .fullScreenCover(isPresented: $showPhoto, onDismiss: { app.reload() }) {
+            NavigationStack { PhotoLogView() }.tint(StrandPalette.accent)
         }
         .onAppear {
             app.refreshDay()
@@ -146,9 +148,9 @@ public struct FoodLogContent<Gauge: View>: View {
 
     private var actions: some View {
         VStack(spacing: NoopMetrics.gap) {
-            NoopButton("Photo of your meal", systemImage: "camera.fill", kind: .primary, fullWidth: true) { sheet = .photo }
+            NoopButton("Photo of your meal", systemImage: "camera.fill", kind: .primary, fullWidth: true) { showPhoto = true }
             HStack(spacing: NoopMetrics.gap) {
-                NoopButton("Search", systemImage: "magnifyingglass", kind: .secondary, fullWidth: true) { sheet = .search }
+                NoopButton("Find", systemImage: "magnifyingglass", kind: .secondary, fullWidth: true) { sheet = .search }
                 NoopButton("Drink", systemImage: "cup.and.saucer.fill", kind: .secondary, fullWidth: true) { sheet = .drinks }
                 Menu {
                     Button("Scan a barcode", systemImage: "barcode.viewfinder") { sheet = .scan }
@@ -178,7 +180,7 @@ public struct FoodLogContent<Gauge: View>: View {
         if app.undoable != nil {
             notice(Text("Entry deleted."), button: "Undo") { app.undoDelete() }
         }
-        if app.totals.pendingCount > 0, app.provider() == nil {
+        if app.entries.contains(where: { $0.status != .logged && !$0.needsReview && $0.items.isEmpty }), app.provider() == nil {
             notice(Text("Your photos are saved. Sign in with ChatGPT to have them read."), button: "Set up") { sheet = .settings }
         }
     }

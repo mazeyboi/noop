@@ -11,9 +11,9 @@ struct PhotoLogView: View {
     @ObservedObject private var app = ExtrasApp.shared
     @Environment(\.dismiss) private var dismiss
     @State private var image: UIImage?
-    @State private var showCamera = false
+    /// The camera is the first thing shown, with nothing before it. Cancelling it shows the other ways to log.
+    @State private var showCamera = UIImagePickerController.isSourceTypeAvailable(.camera)
     @State private var pickerItem: PhotosPickerItem?
-    @State private var cameraOpened = false
     @State private var result: FoodEntry?
     @State private var problem: String?
     @State private var other: FoodSheet?
@@ -25,6 +25,14 @@ struct PhotoLogView: View {
             EntryEditView(entry: result)
         } else if let other {
             other.screen
+        } else if showCamera {
+            CameraPicker { taken in
+                if let taken { image = taken; log(taken) }
+                showCamera = false
+            }
+            .ignoresSafeArea()
+            .background(Color.black.ignoresSafeArea())
+            .toolbar(.hidden, for: .navigationBar)
         } else {
             capture
         }
@@ -70,34 +78,25 @@ struct PhotoLogView: View {
         .navigationTitle("Log food")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } } }
-        .fullScreenCover(isPresented: $showCamera) { CameraPicker(image: $image).ignoresSafeArea() }
         .task(id: pickerItem) {
             guard let item = pickerItem else { return }
             let data = try? await item.loadTransferable(type: Data.self)
             guard !Task.isCancelled else { return }
-            if let picked = data.flatMap(UIImage.init(data:)) { image = picked } else { fail("Couldn't read this photo. Choose another.") }
+            if let picked = data.flatMap(UIImage.init(data:)) { image = picked; log(picked) } else { fail("Couldn't read this photo. Choose another.") }
         }
-        .onChange(of: image) { _, taken in
-            guard let taken else { return }
-            problem = nil
-            // Its own task: closing the sheet must not stop the photo from being saved and read.
-            Task {
-                let at = app.logTime
-                if let e = await app.logPhoto(taken, hint: "", meal: MealType.suggested(for: at), at: at) {
-                    if e.deleted { dismiss() } else { result = e }
-                } else {
-                    fail(app.banner ?? "Couldn't save this photo. Try again.")
-                    app.banner = nil
-                }
+    }
+
+    private func log(_ taken: UIImage) {
+        problem = nil
+        // Its own task: closing the screen must not stop the photo from being saved and read.
+        Task {
+            let at = app.logTime
+            if let e = await app.logPhoto(taken, hint: "", meal: MealType.suggested(for: at), at: at) {
+                if e.deleted { dismiss() } else { result = e }
+            } else {
+                fail(app.banner ?? "Couldn't save this photo. Try again.")
+                app.banner = nil
             }
-        }
-        .task {
-            // Straight to the camera (one tap fewer). The short wait lets the sheet finish presenting:
-            // a cover presented mid-transition is dropped.
-            guard hasCamera, !cameraOpened else { return }
-            cameraOpened = true
-            try? await Task.sleep(nanoseconds: 500_000_000)
-            if !Task.isCancelled, image == nil, other == nil, pickerItem == nil { showCamera = true }
         }
     }
 
@@ -110,8 +109,8 @@ struct PhotoLogView: View {
 
 /// UIImagePickerController camera wrapper.
 struct CameraPicker: UIViewControllerRepresentable {
-    @Binding var image: UIImage?
-    @Environment(\.dismiss) var dismiss
+    /// The photo, or nil when cancelled.
+    let onDone: (UIImage?) -> Void
 
     func makeUIViewController(context: Context) -> UIImagePickerController {
         let p = UIImagePickerController()
@@ -127,10 +126,9 @@ struct CameraPicker: UIViewControllerRepresentable {
         let parent: CameraPicker
         init(_ p: CameraPicker) { parent = p }
         func imagePickerController(_ picker: UIImagePickerController, didFinishPickingMediaWithInfo info: [UIImagePickerController.InfoKey: Any]) {
-            parent.image = info[.originalImage] as? UIImage
-            parent.dismiss()
+            parent.onDone(info[.originalImage] as? UIImage)
         }
-        func imagePickerControllerDidCancel(_ picker: UIImagePickerController) { parent.dismiss() }
+        func imagePickerControllerDidCancel(_ picker: UIImagePickerController) { parent.onDone(nil) }
     }
 }
 

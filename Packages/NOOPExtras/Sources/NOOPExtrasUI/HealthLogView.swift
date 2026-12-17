@@ -43,10 +43,10 @@ struct HealthLogView: View {
                         if app.syncing { ProgressView() }
                         else { Button("Sync now") { Task { await app.sync(force: true) } } }
                     }
+                } footer: {
+                    Text("Doses logged directly in Soma are not shown here.")
                 }
                 .font(StrandFont.subhead)
-                Text("Phone entries only. Check Soma for doses recorded directly there.")
-                    .font(StrandFont.caption)
                 doseSection(.medicine, day)
                 doseSection(.supplement, day)
                 Section("Weight, notes and symptoms") {
