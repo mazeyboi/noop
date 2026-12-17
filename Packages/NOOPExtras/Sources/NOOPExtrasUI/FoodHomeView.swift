@@ -43,13 +43,13 @@ public struct QuickFoodLog: View {
     }
 }
 
-/// One of NOOP's rings, drawn by the app: with the number inside it, or as the small mark of a row.
+/// One of NOOP's rings, drawn by the app. Only the big ones move.
 public struct FoodGauge {
     public let value: Double
     public let goal: Double
     public let tint: Color
-    public let diameter: CGFloat
-    public let showsNumber: Bool
+    public let animated: Bool
+    public var fill: Double { goal > 0 ? value / goal : 0 }
 }
 
 /// The Food screen, put together like NOOP's Today: day and round buttons on top, rings, then headings with rows.
@@ -194,7 +194,13 @@ public struct FoodLogContent<Gauge: View>: View {
     private func ring(_ name: String, _ value: Double, _ goal: Double?, _ unit: String, _ tint: Color) -> some View {
         let goal = goal ?? 0
         return VStack(spacing: 5) {
-            gauge(FoodGauge(value: value, goal: goal, tint: tint, diameter: 72, showsNumber: true))
+            ZStack {
+                gauge(FoodGauge(value: value, goal: goal, tint: tint, animated: true))
+                CountUpText(value: value, format: { String(Int($0.rounded())) },
+                            font: StrandFont.rounded(value >= 999.5 ? 16 : 20), color: StrandPalette.textPrimary)
+                    .allowsHitTesting(false)
+            }
+            .frame(width: 72, height: 72)
             Text(name).font(StrandFont.overline).tracking(1.0).textCase(.uppercase)
                 .foregroundStyle(StrandPalette.textSecondary).lineLimit(1).minimumScaleFactor(0.7)
             Text(goal > 0 ? "of \(Int(goal)) \(unit)" : unit)
@@ -291,7 +297,7 @@ public struct FoodLogContent<Gauge: View>: View {
                    detail: planned.total > 0 ? "\(planned.done) of \(planned.total) doses logged" : "Medicine, weight, symptoms",
                    tint: StrandPalette.accent) {
                 gauge(FoodGauge(value: Double(planned.done), goal: Double(planned.total), tint: StrandPalette.accent,
-                                diameter: 30, showsNumber: false))
+                                animated: false))
             } action: { sheet = .health }
         }
     }
@@ -309,7 +315,7 @@ public struct FoodLogContent<Gauge: View>: View {
                     PhotoThumb(photoId: photo)
                 } else {   // how much of the day's calories this was
                     gauge(FoodGauge(value: e.totals.kcal, goal: app.targets?.kcal ?? 0, tint: StrandPalette.metricAmber,
-                                    diameter: 30, showsNumber: false))
+                                    animated: false))
                 }
             } action: { sheet = .edit(e) }
                 .contextMenu {

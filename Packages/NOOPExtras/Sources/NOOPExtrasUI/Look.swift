@@ -38,6 +38,8 @@ struct LogForm<Content: View>: View {
         .scrollContentBackground(.hidden)
         .background(StrandPalette.surfaceBase.ignoresSafeArea())
         .tint(StrandPalette.accent)
+        .contentMargins(.top, 8, for: .scrollContent)
+        .listSectionSpacing(.compact)
     }
 }
 

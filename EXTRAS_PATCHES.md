@@ -13,7 +13,7 @@ Keep it to 3 or fewer app files, each a small insertion.
 | `StrandiOS/App/StrandiOSApp.swift` | `import NOOPExtrasUI`; `ExtrasApp.shared.appBecameActive()` in the existing `.active` scenePhase branch. 2 lines. | Estimates waiting meal photos and syncs to the home server when the app comes to the foreground. |
 
 App files touched: **3** (target met). New files of ours in the app: `StrandiOS/App/FoodLogScreen.swift` (our log in NOOP's page frame,
-sky and liquid gauge, which a package can't import) and `NOOPiOSUITests/`. Everything else lives in `Packages/NOOPExtras` and its own
+sky and rings, which a package can't import) and `NOOPiOSUITests/`. Everything else lives in `Packages/NOOPExtras` and its own
 database file (`Application Support/NOOPExtras/extras.sqlite`). NOOP's own database is only read.
 
 If a merge conflicts in one of these files, re-apply the insertion by hand: each is marked `fork:`.

@@ -9,14 +9,8 @@ struct FoodLogScreen: View {
         ScreenScaffold(title: nil,
                        onRefresh: { await ExtrasApp.shared.sync(force: true) },
                        topBackground: liquidScaffoldSky()) {
-            FoodLogContent { ring in
-                if ring.showsNumber {
-                    LiquidScoreGauge(score: ring.value, tint: ring.tint, diameter: ring.diameter, animated: true,
-                                     maxValue: ring.goal > 0 ? ring.goal : .greatestFiniteMagnitude)
-                } else {
-                    LiquidVessel(value: ring.goal > 0 ? ring.value / ring.goal : 0, tint: ring.tint, animated: false,
-                                 tapPassesThrough: true)
-                }
+            FoodLogContent {
+                LiquidVessel(value: $0.fill, tint: $0.tint, animated: $0.animated, tapPassesThrough: !$0.animated)
             }
         }
     }

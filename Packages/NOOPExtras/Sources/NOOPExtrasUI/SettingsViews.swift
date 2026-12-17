@@ -171,7 +171,7 @@ struct ChatGPTButton: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: NoopMetrics.gap) {
-            NoopButton(working ? "Signing in…" : "Continue with ChatGPT", systemImage: "sparkles", kind: .primary, fullWidth: true) {
+            NoopButton(working ? "Signing in…" : "Continue with ChatGPT", kind: .primary, fullWidth: true) {
                 working = true
                 problem = nil
                 Task {

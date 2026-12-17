@@ -12,41 +12,13 @@ struct HealthLogView: View {
 
     var body: some View {
         LogForm {
-            LogDayBar().listRowBackground(Color.clear)
+            LogDayBar().listRowBackground(Color.clear).listRowInsets(EdgeInsets())
             if let day {
-                Section {
-                    if day.pending > 0 {
-                        Text("\(day.pending) unsent changes on this phone").foregroundStyle(StrandPalette.statusWarning)
+                if let review = day.reviewDate {
+                    Section {
+                        Button("Review conflict from \(review.formatted(date: .abbreviated, time: .omitted))") { app.pick(review) }
                     }
-                    if let review = day.reviewDate {
-                        Button("Review conflict from \(review.formatted(date: .abbreviated, time: .omitted))") {
-                            let days = Calendar.current.dateComponents([.day], from: app.day,
-                                                                       to: Calendar.current.startOfDay(for: review)).day
-                            app.shiftDay(days ?? 0)
-                        }
-                    }
-                    if let error = app.lastSync?.healthError ?? app.lastSync?.error {
-                        if error == .http(409) {
-                            Text("A version in Soma differs from this phone. Review the conflict before syncing that entry.")
-                                .foregroundStyle(StrandPalette.statusWarning)
-                        } else {
-                            Text("Waiting for updates from Soma. \(error.message)").foregroundStyle(StrandPalette.statusWarning)
-                        }
-                    }
-                    HStack {
-                        if let date = day.refreshedAt {
-                            Text("Last checked \(date.formatted(date: .abbreviated, time: .shortened))")
-                        } else {
-                            Text("Sync to get your medicine and supplement list from Soma.")
-                        }
-                        Spacer()
-                        if app.syncing { ProgressView() }
-                        else { Button("Sync now") { Task { await app.sync(force: true) } } }
-                    }
-                } footer: {
-                    Text("Doses logged directly in Soma are not shown here.")
                 }
-                .font(StrandFont.subhead)
                 doseSection(.medicine, day)
                 doseSection(.supplement, day)
                 LogSection("Weight, notes and symptoms") {
@@ -77,6 +49,7 @@ struct HealthLogView: View {
                         .disabled(entry.conflict && entry.rejectedVersion == nil)
                     }
                 }
+                syncSection(day)
             } else if let readError {
                 Text(readError).foregroundStyle(StrandPalette.statusCritical)
             }
@@ -93,6 +66,31 @@ struct HealthLogView: View {
                 HealthEditor(entry: entry, displayed: day?.entries.first { $0.id == entry.id })
             }
         }
+    }
+
+    private func syncSection(_ day: HealthDay) -> some View {
+        Section {
+            if day.pending > 0 {
+                Text("\(day.pending) unsent change\(day.pending == 1 ? "" : "s") on this phone").foregroundStyle(StrandPalette.statusWarning)
+            }
+            if let error = app.lastSync?.healthError ?? app.lastSync?.error {
+                Text(error == .http(409) ? "A version in Soma differs from this phone. Review the conflict before syncing that entry."
+                     : error.message)
+                    .foregroundStyle(StrandPalette.statusWarning)
+            }
+            HStack {
+                Text(day.refreshedAt.map { "Last checked \($0.formatted(date: .abbreviated, time: .shortened))" }
+                     ?? "Your medicine list comes from Soma.")
+                Spacer()
+                if app.syncing { ProgressView() }
+                else { Button("Sync now") { Task { await app.sync(force: true) } } }
+            }
+        } header: {
+            LogHead("Soma")
+        } footer: {
+            Text("Doses logged directly in Soma are not shown here.")
+        }
+        .font(StrandFont.subhead)
     }
 
     private func reload() {
