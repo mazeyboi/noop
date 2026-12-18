@@ -208,6 +208,13 @@ public struct DisplayHealthEntry: Identifiable, Sendable {
         entry.data.replacesFix = corrected ? true : nil
         return entry
     }
+
+    /// What a delete sends: the phone's own record, replacing a Soma correction like an edit does.
+    public var deletion: HealthEntry {
+        var entry = source
+        entry.data.replacesFix = corrected ? true : nil
+        return entry
+    }
 }
 
 public struct DoseRow: Identifiable {

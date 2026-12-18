@@ -178,6 +178,7 @@ private struct HealthEditor: View {
     @ObservedObject private var app = ExtrasApp.shared
     let original: HealthEntry
     let corrected: Bool
+    let deletion: HealthEntry
     @State private var rejectedVersion: Int?
     @State private var confirmingReplacement = false
     @State private var draft: HealthEntry
@@ -188,6 +189,7 @@ private struct HealthEditor: View {
     init(entry: HealthEntry, displayed: DisplayHealthEntry?) {
         original = entry
         corrected = displayed?.corrected == true
+        deletion = displayed?.deletion ?? entry
         _rejectedVersion = State(initialValue: displayed?.rejectedVersion)
         var initial = displayed?.editable ?? entry
         if entry.data.type == .illness || entry.data.type == .migraine {
@@ -265,7 +267,7 @@ private struct HealthEditor: View {
 
     private func save(deleted: Bool = false) {
         do {
-            try app.store.saveHealth(deleted ? original : draft, deleted: deleted, replacingVersion: rejectedVersion)
+            try app.store.saveHealth(deleted ? deletion : draft, deleted: deleted, replacingVersion: rejectedVersion)
             dismiss()
         } catch {
             problem = error.localizedDescription

@@ -76,6 +76,18 @@ extension HealthLogTests {
         XCTAssertTrue(try reopened.db.read { try $0.tableExists("foodFix") })
     }
 
+    func testDeletingCorrectedEntryReplacesFix() throws {
+        var draft = HealthEntry(type: .weight, at: now)
+        draft.data.kg = 76
+        let saved = try store.saveHealth(draft)
+        try store.acceptHealth(HealthReply(products: [], corrections: [HealthCorrection(id: saved.id, fix: ["kg": .number(80)])]), sent: [saved])
+        let shown = try XCTUnwrap(try store.healthDay(on: now).entries.first { $0.id == saved.id })
+        let removed = try store.saveHealth(shown.deletion, deleted: true)
+        XCTAssertTrue(removed.deleted)
+        XCTAssertEqual(removed.data.kg, 76)              // the phone's own record, not Soma's value
+        XCTAssertEqual(removed.data.replacesFix, true)   // deleting on the phone is as deliberate as editing
+    }
+
     func testEditOfCorrectedEntryStartsFromSomaValueAndReplacesFix() throws {
         var draft = HealthEntry(type: .weight, at: now)
         draft.data.kg = 76
