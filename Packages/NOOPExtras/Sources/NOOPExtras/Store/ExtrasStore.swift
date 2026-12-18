@@ -146,9 +146,13 @@ public final class ExtrasStore: @unchecked Sendable {
 
     // MARK: entries
 
+    /// Oliver's own save or delete. One over a Soma correction replaces it: the newest deliberate edit wins.
     public func save(_ entry: FoodEntry) throws {
         try db.write { db in
             var e = entry
+            let fixed = try Bool.fetchOne(db, sql: "SELECT 1 FROM foodFix WHERE kind = 'food_entries' AND id = ?",
+                                          arguments: [e.id]) ?? false
+            e.replacesFix = fixed ? true : nil
             try saveEntry(&e, in: db)
         }
     }

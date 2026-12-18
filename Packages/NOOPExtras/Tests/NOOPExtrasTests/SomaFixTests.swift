@@ -65,6 +65,32 @@ extension HealthLogTests {
         XCTAssertNil(try store.foodFix(kind: "noop_intake", id: "caffeine|x"))
     }
 
+    func testEditingOrDeletingACorrectedFoodEntryReplacesTheFix() throws {
+        let fixed = try foodEntry(kcal: 300), plain = try foodEntry(kcal: 100)
+        let flag = { (id: String) in try self.store.dirty(kind: .food_entries).first { $0.id == id }?.data["replaces_fix"] }
+        XCTAssertNil(try flag(fixed.id))                          // nothing to replace yet: wire format unchanged
+        try store.markSynced(kind: .food_entries, records: store.dirty(kind: .food_entries))
+        let json = #"{"products":[],"corrections":[],"food_corrections":[{"kind":"food_entries","id":"\#(fixed.id)","fix":{"kcal":450}}]}"#
+        try store.acceptHealth(ExtrasCodec.wireDecoder.decode(HealthReply.self, from: Data(json.utf8)), sent: [])
+
+        var edit = try XCTUnwrap(store.entries(on: now).first { $0.id == fixed.id })
+        edit.items[0].nutrients.kcal = 400
+        try store.save(edit)
+        XCTAssertEqual(try flag(fixed.id), .bool(true))
+        try store.save(XCTUnwrap(store.entry(id: fixed.id)))      // a second edit before the sync keeps it
+        XCTAssertEqual(try flag(fixed.id), .bool(true))
+        try store.deleteEntry(id: plain.id)
+        XCTAssertNil(try flag(plain.id))
+
+        try store.markSynced(kind: .food_entries, records: store.dirty(kind: .food_entries))
+        try store.deleteEntry(id: fixed.id)
+        XCTAssertEqual(try flag(fixed.id), .bool(true))           // deleting is as deliberate as editing
+
+        try store.acceptHealth(HealthReply(products: [], corrections: []), sent: [])   // Soma cleared it
+        try store.undeleteEntry(id: fixed.id)
+        XCTAssertNil(try flag(fixed.id))
+    }
+
     func testFoodFixTableMigratesFromV3() throws {
         let url = directory.appendingPathComponent("v3.sqlite")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)

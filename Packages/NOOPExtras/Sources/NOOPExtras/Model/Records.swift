@@ -147,10 +147,12 @@ public struct FoodEntry: Codable, Equatable, Identifiable, Sendable {
     public var deleted: Bool
     /// Display only, never stored or sent: the totals after a Soma correction.
     public internal(set) var somaTotals: Nutrients? = nil
+    /// Set by the store when this save or delete replaces a Soma correction Oliver saw. Sent, omitted when nil.
+    public internal(set) var replacesFix: Bool? = nil
 
     enum CodingKeys: String, CodingKey {
         case id, at, meal, method, status, items, photoId, hint, aiOriginal, aiProvider, aiModel, confidence, note,
-             edited, error, attempts, updatedAt, deleted
+             edited, error, attempts, updatedAt, deleted, replacesFix = "replaces_fix"
     }
 
     /// Keep the existing wire status for both offline photos and reviewable drafts.

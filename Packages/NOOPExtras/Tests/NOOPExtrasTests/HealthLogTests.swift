@@ -37,7 +37,11 @@ final class HealthLogTests: XCTestCase {
         do {
             let db = try DatabaseQueue(path: url.path)
             try ExtrasDatabase.migrator.migrate(db, upTo: "v1")
-            try ExtrasStore(db: db).save(FoodEntry.new(at: now, meal: .lunch, method: .quick_add))
+            // what the v1 app wrote (today's save also reads foodFix, which v1 did not have)
+            let e = FoodEntry.new(at: now, meal: .lunch, method: .quick_add)
+            try db.write { try $0.execute(sql: "INSERT INTO entry (id, json, updatedAt, deleted, dirty, at, status) VALUES (?, ?, ?, 0, 1, ?, ?)",
+                arguments: [e.id, String(decoding: try ExtrasCodec.dbEncoder.encode(e), as: UTF8.self),
+                            e.updatedAt.timeIntervalSince1970, e.at.timeIntervalSince1970, e.status.rawValue]) }
         }
         let first = try ExtrasStore(db: ExtrasDatabase.open(at: url))
         var draft = HealthEntry(type: .weight, at: now)

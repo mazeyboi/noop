@@ -169,6 +169,13 @@ struct EntryEditView: View {
                 }
                 if isDraft && !entry.needsReview { unread }
                 if !entry.items.isEmpty { total }
+                // Items can't hold Soma's totals, so they stay the phone's own and the correction is named here.
+                if let soma = original.somaTotals {
+                    LogCard {
+                        Text("Soma corrected this to \(soma.kcal.kcalText). Saving or deleting it here replaces that correction.")
+                            .font(StrandFont.subhead).foregroundStyle(StrandPalette.statusWarning)
+                    }
+                }
                 items
                 if let problem { Text(problem).font(StrandFont.subhead).foregroundStyle(StrandPalette.statusCritical) }
                 more
