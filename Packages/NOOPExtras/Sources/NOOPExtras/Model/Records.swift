@@ -145,6 +145,13 @@ public struct FoodEntry: Codable, Equatable, Identifiable, Sendable {
     public var attempts: Int
     public var updatedAt: Date
     public var deleted: Bool
+    /// Display only, never stored or sent: the totals after a Soma correction.
+    public internal(set) var somaTotals: Nutrients? = nil
+
+    enum CodingKeys: String, CodingKey {
+        case id, at, meal, method, status, items, photoId, hint, aiOriginal, aiProvider, aiModel, confidence, note,
+             edited, error, attempts, updatedAt, deleted
+    }
 
     /// Keep the existing wire status for both offline photos and reviewable drafts.
     public var needsReview: Bool { !deleted && status == .pending && aiOriginal != nil }
@@ -152,6 +159,8 @@ public struct FoodEntry: Codable, Equatable, Identifiable, Sendable {
 
     /// Always the sum of the items, including draft amounts shown in the editor.
     public var totals: Nutrients { EntryItem.total(items) }
+    /// What the day shows and counts: Soma's correction when there is one.
+    public var shownTotals: Nutrients { somaTotals ?? totals }
 
     public static func new(id: String = UUID().uuidString, at: Date, meal: MealType, method: EntryMethod,
                            status: EntryStatus = .logged, items: [EntryItem] = []) -> FoodEntry {

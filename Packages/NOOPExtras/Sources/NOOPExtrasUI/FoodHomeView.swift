@@ -282,7 +282,7 @@ public struct FoodLogContent<Gauge: View>: View {
             let items = done.filter { $0.meal == meal }
             if !items.isEmpty {
                 VStack(spacing: 8) {
-                    head(LocalizedStringKey(meal.title), items.reduce(0) { $0 + $1.totals.kcal }.kcalText)
+                    head(LocalizedStringKey(meal.title), items.reduce(0) { $0 + $1.shownTotals.kcal }.kcalText)
                     rows(items)
                 }
             }
@@ -309,12 +309,12 @@ public struct FoodLogContent<Gauge: View>: View {
     private func rows(_ entries: [FoodEntry]) -> some View {
         ForEach(entries) { e in
             LogRow(title: e.title, detail: e.detail, detailColor: e.detailColor,
-                   value: e.status == .logged || e.needsReview ? e.totals.kcal.kcalText : "",
+                   value: e.status == .logged || e.needsReview ? e.shownTotals.kcal.kcalText : "",
                    tint: StrandPalette.metricAmber) {
                 if let photo = e.photoId {
                     PhotoThumb(photoId: photo)
                 } else {   // how much of the day's calories this was
-                    gauge(FoodGauge(value: e.totals.kcal, goal: app.targets?.kcal ?? 0, tint: StrandPalette.metricAmber,
+                    gauge(FoodGauge(value: e.shownTotals.kcal, goal: app.targets?.kcal ?? 0, tint: StrandPalette.metricAmber,
                                     animated: false))
                 }
             } action: { sheet = .edit(e) }

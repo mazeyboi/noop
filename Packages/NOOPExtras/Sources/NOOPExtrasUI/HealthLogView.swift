@@ -189,12 +189,12 @@ private struct HealthEditor: View {
         original = entry
         corrected = displayed?.corrected == true
         _rejectedVersion = State(initialValue: displayed?.rejectedVersion)
-        var initial = entry
+        var initial = displayed?.editable ?? entry
         if entry.data.type == .illness || entry.data.type == .migraine {
-            initial.data.severity = entry.data.severity ?? 1
+            initial.data.severity = initial.data.severity ?? 1
         }
         _draft = State(initialValue: initial)
-        _weight = State(initialValue: entry.data.kg.map { String($0) } ?? "")
+        _weight = State(initialValue: initial.data.kg.map { String($0) } ?? "")
     }
 
     var body: some View {
@@ -205,7 +205,7 @@ private struct HealthEditor: View {
                 if original.deleted { Text("This phone marked the entry for deletion.") }
             }
             if corrected {
-                Text("Editing the original phone entry. Fields corrected in Soma keep their displayed values until you undo the correction there.")
+                Text("Corrected in Soma. Saving replaces that correction with this entry.")
                     .foregroundStyle(StrandPalette.statusWarning)
             }
             Section {

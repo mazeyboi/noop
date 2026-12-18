@@ -199,17 +199,32 @@ public final class ExtrasStore: @unchecked Sendable {
     public func entries(on day: Date, calendar: Calendar = .current) throws -> [FoodEntry] {
         let start = calendar.startOfDay(for: day)
         let end = calendar.date(byAdding: .day, value: 1, to: start)!
+        // A phone edit not yet sent wins over Soma's older correction.
         return try db.read { db in
-            try String.fetchAll(db, sql: "SELECT json FROM entry WHERE NOT deleted AND at >= ? AND at < ? ORDER BY at",
-                                arguments: [start.timeIntervalSince1970, end.timeIntervalSince1970])
-                .map { try decode(FoodEntry.self, $0) }
+            try Row.fetchAll(db, sql: """
+                SELECT e.json, f.json AS fix FROM entry e
+                LEFT JOIN foodFix f ON f.kind = 'food_entries' AND f.id = e.id AND NOT e.dirty
+                WHERE NOT e.deleted AND e.at >= ? AND e.at < ? ORDER BY e.at
+                """, arguments: [start.timeIntervalSince1970, end.timeIntervalSince1970]).compactMap { row in
+                var e = try decode(FoodEntry.self, row["json"])
+                guard let blob: Data = row["fix"] else { return e }
+                let fix = try ExtrasCodec.dbDecoder.decode([String: JSONValue].self, from: blob)
+                if fix["hidden"] == .bool(true) { return nil }
+                var n = e.totals
+                if let v = fix["kcal"]?.doubleValue { n.kcal = v }
+                if let v = fix["proteinG"]?.doubleValue { n.proteinG = v }
+                if let v = fix["carbsG"]?.doubleValue { n.carbsG = v }
+                if let v = fix["fatG"]?.doubleValue { n.fatG = v }
+                e.somaTotals = n
+                return e
+            }
         }
     }
 
     public func dayTotals(on day: Date, calendar: Calendar = .current) throws -> DayTotals {
         let all = try entries(on: day, calendar: calendar)
         let logged = all.filter { $0.status == .logged }
-        return DayTotals(logged: logged.reduce(.zero) { $0 + $1.totals },
+        return DayTotals(logged: logged.reduce(.zero) { $0 + $1.shownTotals },
                          pendingCount: all.count - logged.count)
     }
 

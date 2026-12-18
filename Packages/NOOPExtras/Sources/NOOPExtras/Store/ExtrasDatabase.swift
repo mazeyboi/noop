@@ -107,6 +107,14 @@ public enum ExtrasDatabase {
                 t.add(column: "rejectedVersion", .integer)
             }
         }
+        m.registerMigration("v4-food-fixes") { db in
+            try db.create(table: "foodFix") { t in
+                t.column("kind", .text).notNull()
+                t.column("id", .text).notNull()
+                t.column("json", .blob).notNull()
+                t.primaryKey(["kind", "id"])
+            }
+        }
         return m
     }
 }

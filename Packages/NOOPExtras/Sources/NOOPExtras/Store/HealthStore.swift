@@ -102,6 +102,13 @@ extension ExtrasStore {
         }
     }
 
+    func foodFix(kind: String, id: String) throws -> [String: JSONValue]? {
+        try db.read { db in
+            try Data.fetchOne(db, sql: "SELECT json FROM foodFix WHERE kind = ? AND id = ?", arguments: [kind, id])
+                .map { try ExtrasCodec.dbDecoder.decode([String: JSONValue].self, from: $0) }
+        }
+    }
+
     func rejectHealth(_ entry: HealthEntry, version: Int) throws {
         try db.write { db in
             try db.execute(sql: """
@@ -114,6 +121,14 @@ extension ExtrasStore {
     func acceptHealth(_ reply: HealthReply, sent: [HealthEntry]) throws {
         try db.write { db in
             try cacheHealth(db, reply)
+            // The whole list each time, so a correction undone in Soma disappears here too.
+            try db.execute(sql: "DELETE FROM foodFix")
+            for correction in reply.foodCorrections {
+                let fix = correction.usableFix
+                guard !fix.isEmpty else { continue }
+                try db.execute(sql: "INSERT OR REPLACE INTO foodFix VALUES (?, ?, ?)",
+                               arguments: [correction.kind, correction.id, ExtrasCodec.dbEncoder.encode(fix)])
+            }
             for entry in sent {
                 try db.execute(sql: "UPDATE healthEntry SET dirty = 0, rejectedVersion = NULL WHERE id = ? AND version = ?",
                                arguments: [entry.id, entry.data.version])

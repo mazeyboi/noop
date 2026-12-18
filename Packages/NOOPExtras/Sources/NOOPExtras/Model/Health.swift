@@ -37,9 +37,12 @@ public struct HealthData: Codable, Equatable, Sendable {
     public var amount: String?
     public var status: DoseStatus?
     public var note: String?
+    /// Set when this edit began from a value Soma had corrected, so Soma drops that older correction.
+    public internal(set) var replacesFix: Bool?
 
     enum CodingKeys: String, CodingKey {
-        case type, version, at, kg, text, severity, productID = "product_id", name, kind, slot, amount, status, note
+        case type, version, at, kg, text, severity, productID = "product_id", name, kind, slot, amount, status, note,
+             replacesFix = "replaces_fix"
     }
 
     public var valid: Bool {
@@ -110,9 +113,48 @@ struct HealthCorrection: Codable, Equatable, Sendable {
     }
 }
 
+/// A Soma correction of a food entry or a NOOP drink. Shown over the phone's record, never written into it.
+struct FoodCorrection: Codable, Equatable, Sendable {
+    let kind: String
+    let id: String
+    let fix: [String: JSONValue]
+
+    /// Only known keys with the right type. Anything else is ignored rather than failing the sync.
+    var usableFix: [String: JSONValue] {
+        let numbers: Set<String>
+        switch kind {
+        case "food_entries": numbers = ["kcal", "proteinG", "carbsG", "fatG"]
+        case "noop_intake": numbers = ["mg", "ml"]
+        default: return [:]
+        }
+        guard nonblank(id) else { return [:] }
+        return fix.filter { key, value in
+            switch value {
+            case .bool: return key == "hidden"
+            case .number(let n): return numbers.contains(key) && n.isFinite && n >= 0
+            default: return false
+            }
+        }
+    }
+}
+
 struct HealthReply: Codable, Sendable {
     let products: [HealthProduct]
     let corrections: [HealthCorrection]
+    var foodCorrections: [FoodCorrection] = []
+
+    enum CodingKeys: String, CodingKey { case products, corrections, foodCorrections = "food_corrections" }
+
+    init(products: [HealthProduct], corrections: [HealthCorrection], foodCorrections: [FoodCorrection] = []) {
+        self.products = products; self.corrections = corrections; self.foodCorrections = foodCorrections
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        products = try c.decode([HealthProduct].self, forKey: .products)
+        corrections = try c.decode([HealthCorrection].self, forKey: .corrections)
+        foodCorrections = try c.decodeIfPresent([FoodCorrection].self, forKey: .foodCorrections) ?? []
+    }
 }
 
 public struct DisplayHealthEntry: Identifiable, Sendable {
@@ -157,6 +199,14 @@ public struct DisplayHealthEntry: Identifiable, Sendable {
             value = source.data
         }
         conflict = needsReview
+    }
+
+    /// What an edit starts from: the shown value. Editing a Soma-corrected entry replaces that correction.
+    public var editable: HealthEntry {
+        var entry = source
+        entry.data = value
+        entry.data.replacesFix = corrected ? true : nil
+        return entry
     }
 }
 
