@@ -175,6 +175,7 @@ public final class ExtrasStore: @unchecked Sendable {
                                                  arguments: [id]) else { return nil }
             var e = try decode(FoodEntry.self, json)
             guard change(&e) else { return nil }
+            e.replacesFix = nil    // an automatic update (the estimate) is no deliberate edit: a Soma correction stays
             try saveEntry(&e, in: db)
             return e
         }

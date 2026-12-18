@@ -91,6 +91,22 @@ extension HealthLogTests {
         XCTAssertNil(try flag(fixed.id))
     }
 
+    func testAnAutomaticUpdateNeverReplacesALaterCorrection() throws {
+        let e = try foodEntry(kcal: 300)
+        let flag = { try self.store.dirty(kind: .food_entries).first { $0.id == e.id }?.data["replaces_fix"] }
+        let fix = { (kcal: Int) in
+            let json = #"{"products":[],"corrections":[],"food_corrections":[{"kind":"food_entries","id":"\#(e.id)","fix":{"kcal":\#(kcal)}}]}"#
+            try self.store.acceptHealth(ExtrasCodec.wireDecoder.decode(HealthReply.self, from: Data(json.utf8)), sent: [])
+        }
+        try fix(450)
+        try store.save(XCTUnwrap(store.entry(id: e.id)))          // deliberate edit: replaces Soma's 450
+        XCTAssertEqual(try flag(), .bool(true))
+        try store.markSynced(kind: .food_entries, records: store.dirty(kind: .food_entries))
+        try fix(500)                                               // Soma corrects again later
+        _ = try store.updateEntry(id: e.id) { $0.note = "estimate arrived"; return true }
+        XCTAssertNil(try flag())                                   // the estimate is not a deliberate edit
+    }
+
     func testFoodFixTableMigratesFromV3() throws {
         let url = directory.appendingPathComponent("v3.sqlite")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
