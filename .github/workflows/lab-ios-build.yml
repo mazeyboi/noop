@@ -3,7 +3,7 @@
 name: Lab iOS build
 on:
   push:
-    branches: [lab/food, lab/food-ipa]
+    branches: [lab/food, lab/food-ipa, lab/noop-profile]
     paths-ignore: ['**/*.md']
 permissions:
   contents: read
@@ -40,7 +40,7 @@ jobs:
           path: shots
           retention-days: 14
       - name: Build the file for the phone
-        if: github.ref == 'refs/heads/lab/food-ipa'
+        if: github.ref == 'refs/heads/lab/food-ipa' || github.ref == 'refs/heads/lab/noop-profile'
         run: |
           set -euo pipefail
           xcodebuild -project Strand.xcodeproj -scheme NOOPiOS -configuration Release \
@@ -51,7 +51,7 @@ jobs:
           bash .github/fork/scripts/package-ipa.sh "$APP" food out
           shasum -a 256 out/*.ipa
       - uses: actions/upload-artifact@v4
-        if: github.ref == 'refs/heads/lab/food-ipa'
+        if: github.ref == 'refs/heads/lab/food-ipa' || github.ref == 'refs/heads/lab/noop-profile'
         with:
           name: NOOP-food
           path: out/
