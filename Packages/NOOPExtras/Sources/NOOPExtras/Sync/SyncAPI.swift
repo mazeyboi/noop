@@ -90,12 +90,17 @@ public struct SyncAPI: Sendable {
         return nil
     }
 
-    private struct Batch: Encodable { var records: [SyncRecord] }
+    private struct Batch: Encodable { var records: [SyncRecord]; var profile: SyncProfile? }
+
+    static func ingestBody(records: [SyncRecord], profile: SyncProfile?) throws -> Data {
+        try ExtrasCodec.wireEncoder.encode(Batch(records: records, profile: profile))
+    }
 
     /// Returns how many the server applied (an older version than the server's is not applied).
     @discardableResult
     public func ingest(kind: SyncKind, records: [SyncRecord]) async throws -> Int {
-        let body = try ExtrasCodec.wireEncoder.encode(Batch(records: records))
+        // The profile rides with daily_metrics only; Soma needs it for the calorie estimate.
+        let body = try Self.ingestBody(records: records, profile: kind == .daily_metrics ? SyncProfile.current() : nil)
         let (data, _) = try await send(request("ingest/\(kind.rawValue)", method: "POST", body: body,
                                                contentType: "application/json", timeout: 60))
         let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
