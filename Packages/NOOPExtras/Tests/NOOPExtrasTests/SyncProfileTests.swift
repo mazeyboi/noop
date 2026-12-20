@@ -23,8 +23,14 @@ final class SyncProfileTests: XCTestCase {
     }
     func testWithoutProfileOmitsObject() throws {
         XCTAssertNil(SyncProfile.current(defaults(["profile.heightCm": 180.0])))
-        XCTAssertNil(SyncProfile.current(defaults(["profile.dateOfBirth": dob])))
+        let def = Calendar.current.date(byAdding: .year, value: -30, to: Date())!
+        XCTAssertNil(SyncProfile.current(defaults(["profile.dateOfBirth": def])))
         XCTAssertNil(try json(nil)["profile"])
+    }
+    func testEditedDobAloneSendsDefaultHeight() throws {
+        let o = try json(SyncProfile.current(defaults(["profile.dateOfBirth": dob])))["profile"] as! [String: Any]
+        XCTAssertEqual(o["height_cm"] as? Double, 178)
+        XCTAssertEqual(o["birth_year"] as? Int, 1990)
     }
     func testUnknownSexIsNull() throws {
         let p = SyncProfile.current(defaults(["profile.heightCm": 170.0, "profile.dateOfBirth": dob, "profile.sex": "nonbinary"]))

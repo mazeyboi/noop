@@ -16,10 +16,15 @@ struct SyncProfile: Encodable, Equatable {
         try c.encode(sex, forKey: .sex) // encodes null for nil
     }
 
-    /// nil (so the object is omitted) unless both height and birth date have been stored.
-    static func current(_ d: UserDefaults = .standard) -> SyncProfile? {
-        guard let h = d.object(forKey: "profile.heightCm") as? Double, h > 0,
-              let dob = d.object(forKey: "profile.dateOfBirth") as? Date else { return nil }
+    /// nil (omitted) unless the owner edited something: ProfileStore writes a default DOB (age 30) always
+    /// but height (default 178) only once edited. Sent when height is stored or the DOB isn't the age-30 default.
+    /// shortcut: a default DOB read after a birthday (age 31) looks edited, and an edited DOB of exactly 30 with no height is skipped.
+    static func current(_ d: UserDefaults = .standard, now: Date = Date()) -> SyncProfile? {
+        guard let dob = d.object(forKey: "profile.dateOfBirth") as? Date else { return nil }
+        let storedH = d.object(forKey: "profile.heightCm") as? Double
+        let age = Calendar(identifier: .gregorian).dateComponents([.year], from: dob, to: now).year ?? 30
+        guard storedH != nil || age != 30 else { return nil }
+        let h = storedH ?? 178
         var cal = Calendar(identifier: .gregorian); cal.timeZone = TimeZone(identifier: "UTC")!
         let s = d.string(forKey: "profile.sex")
         return SyncProfile(heightCm: h, birthYear: cal.component(.year, from: dob),
