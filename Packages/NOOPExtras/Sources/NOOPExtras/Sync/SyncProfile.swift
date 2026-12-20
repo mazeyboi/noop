@@ -26,7 +26,7 @@ struct SyncProfile: Encodable, Equatable {
         guard storedH != nil || age != 30 else { return nil }
         let h = storedH ?? 178
         var cal = Calendar(identifier: .gregorian); cal.timeZone = TimeZone(identifier: "UTC")!
-        let s = d.string(forKey: "profile.sex")
+        let s = d.string(forKey: "profile.sex") ?? "male" // ProfileStore's default: what NOOP shows until the picker is changed
         return SyncProfile(heightCm: h, birthYear: cal.component(.year, from: dob),
                            sex: (s == "male" || s == "female") ? s : nil)
     }

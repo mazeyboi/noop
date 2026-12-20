@@ -32,6 +32,11 @@ final class SyncProfileTests: XCTestCase {
         XCTAssertEqual(o["height_cm"] as? Double, 178)
         XCTAssertEqual(o["birth_year"] as? Int, 1990)
     }
+    func testUntouchedSexIsMaleLikeNOOPShows() throws {
+        // ProfileStore shows "male" and stores nothing until the picker is changed.
+        let o = try json(SyncProfile.current(defaults(["profile.heightCm": 170.0, "profile.dateOfBirth": dob])))["profile"] as! [String: Any]
+        XCTAssertEqual(o["sex"] as? String, "male")
+    }
     func testUnknownSexIsNull() throws {
         let p = SyncProfile.current(defaults(["profile.heightCm": 170.0, "profile.dateOfBirth": dob, "profile.sex": "nonbinary"]))
         let o = try json(p)["profile"] as! [String: Any]
