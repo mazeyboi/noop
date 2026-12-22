@@ -2,7 +2,7 @@ import XCTest
 @testable import NOOPExtras
 
 final class StubProvider: FoodVisionProvider, @unchecked Sendable {
-    let kind: ProviderKind = .anthropic
+    let kind: ProviderKind = .chatgpt
     let model = "stub-model"
     var results: [Result<FoodEstimate, ProviderError>]
     private(set) var calls = 0
@@ -86,12 +86,17 @@ final class EstimationQueueTests: XCTestCase {
         XCTAssertEqual(n, 1)
         let after = try XCTUnwrap(store.entry(id: e.id))
         XCTAssertEqual(after.status, .pending)
-        XCTAssertEqual(after.totals.kcal, 520)
+        XCTAssertEqual(after.items.map(\.grams), [300])
+        XCTAssertTrue(after.items[0].needsFoodMatch)
+        XCTAssertEqual(after.totals, .zero)
         XCTAssertEqual(after.aiOriginal, est)
-        XCTAssertEqual(after.aiProvider, "anthropic")
+        XCTAssertEqual(after.aiProvider, "chatgpt")
         XCTAssertEqual(after.aiModel, "stub-model")
         XCTAssertEqual(after.method, .photo_ai)
         XCTAssertEqual(after.photoId, e.photoId)
+        XCTAssertFalse(try store.confirmPhoto(after))
+        XCTAssertEqual(try store.entry(id: e.id)?.status, .pending)
+        XCTAssertEqual(try store.dayTotals(on: e.at), DayTotals(logged: .zero, pendingCount: 1))
     }
 
     func test_estimate_survives_restore_without_counting_copying_or_retrying() async throws {
@@ -101,12 +106,23 @@ final class EstimationQueueTests: XCTestCase {
         let records = try store.dirty(kind: .food_entries)
         let record = try XCTUnwrap(records.first)
         XCTAssertEqual(record.data["status"], .string("pending"))
-        XCTAssertEqual(record.data["totals"], .object(try ExtrasCodec.data(Nutrients.zero)))
+        XCTAssertNil(record.data["totals"])
+        XCTAssertEqual(record.data["items"], .array([]))
+        XCTAssertNil(record.data["aiOriginal"])
+        if case .object(let review) = record.data["photo_review"], case .array(let items) = review["draftItems"],
+           case .object(let item) = items.first {
+            XCTAssertEqual(item["unmatched"], .bool(true))
+            XCTAssertNil(item["nutrients"])
+        } else {
+            XCTFail("Expected an unresolved item on the wire")
+        }
         try store.markSynced(kind: .food_entries, records: records)
         try store.replaceAll(fromRestore: RestoreSnapshot(foods: [], meals: [], targets: [], entries: records))
         let restored = try XCTUnwrap(store.entry(id: e.id))
         XCTAssertEqual(restored.aiOriginal, est)
-        XCTAssertEqual(restored.totals.kcal, 520)
+        XCTAssertEqual(restored.items.map(\.grams), [300])
+        XCTAssertTrue(restored.items[0].needsFoodMatch)
+        XCTAssertEqual(restored.totals, .zero)
         XCTAssertEqual(try store.dayTotals(on: e.at), DayTotals(logged: .zero, pendingCount: 1))
         XCTAssertTrue(try store.copyMeal(from: e.at, meal: .dinner, to: e.at).isEmpty)
         XCTAssertTrue(try store.pendingEntries().isEmpty)
@@ -115,11 +131,81 @@ final class EstimationQueueTests: XCTestCase {
         XCTAssertEqual(p.calls, 1)
     }
 
+    func test_restore_keeps_identification_without_breaking_an_older_reader() async throws {
+        struct PreviousSnapshot: Decodable {
+            let food_entries: [Record]
+            struct Record: Decodable {
+                let data: Meal
+            }
+            struct Meal: Decodable {
+                let items: [Item]
+                let status: EntryStatus
+                let aiOriginal: Estimate?
+                let totals: Nutrients?
+            }
+            struct Item: Decodable {
+                let nutrients: Nutrients
+            }
+            struct Estimate: Decodable {
+                let items: [EstimateItem]
+            }
+            struct EstimateItem: Decodable {
+                let kcal, proteinG, carbsG, fatG, fiberG, caffeineMg, alcoholG: Double
+            }
+        }
+
+        let pending = try pendingPhoto(), approved = try pendingPhoto()
+        let known = try FoodEstimate.parseIdentification(#"""
+        {"items":[{"name":"Pasta","grams":300,"search":"pasta cooked"}],"confidence":"high","note":""}
+        """#)
+        var partial = known
+        let unknown = try FoodEstimate.parseIdentification(#"""
+        {"items":[{"name":"House sauce","grams":80,"search":""}],"confidence":"low","note":""}
+        """#)
+        partial.items += unknown.items
+        let p = StubProvider([.success(partial), .success(known)], replies: [.success(#"{"picks":[0]}"#), .success(#"{"picks":[0]}"#)])
+        let run = queue(p)
+        let readyPending = await run.estimate(entryId: pending.id)
+        let readyApproved = await run.estimate(entryId: approved.id)
+        XCTAssertTrue(readyPending)
+        XCTAssertTrue(readyApproved)
+        let ready = try XCTUnwrap(store.entry(id: approved.id))
+        XCTAssertTrue(try store.confirmPhoto(ready))
+        let sent = try store.dirty(kind: .food_entries)
+        let snapshot = RestoreSnapshot(foods: [], meals: [], targets: [], entries: sent)
+        let wire = try ExtrasCodec.wireEncoder.encode(snapshot)
+
+        let old = try ExtrasCodec.wireDecoder.decode(PreviousSnapshot.self, from: wire)
+        let oldPending = try XCTUnwrap(old.food_entries.first { $0.data.status == .pending }?.data)
+        let oldLogged = try XCTUnwrap(old.food_entries.first { $0.data.status == .logged }?.data)
+        XCTAssertTrue(oldPending.items.isEmpty)
+        XCTAssertNil(oldPending.aiOriginal)
+        XCTAssertNil(oldPending.totals)
+        XCTAssertTrue(oldLogged.aiOriginal?.items.isEmpty == true)
+        XCTAssertEqual(oldLogged.items.map(\.nutrients), ready.items.map(\.nutrients))
+        XCTAssertEqual(oldLogged.totals, ready.totals)
+
+        let restored = try ExtrasStore(db: ExtrasDatabase.inMemory())
+        try restored.replaceAll(fromRestore: ExtrasCodec.wireDecoder.decode(RestoreSnapshot.self, from: wire))
+        let pendingAfter = try XCTUnwrap(restored.entry(id: pending.id))
+        XCTAssertEqual(pendingAfter.items.count, 2)
+        XCTAssertEqual(pendingAfter.items.map(\.needsFoodMatch), [false, true])
+        XCTAssertTrue(pendingAfter.needsReview)
+        XCTAssertEqual(try restored.entry(id: approved.id)?.aiOriginal, ready.aiOriginal)
+        XCTAssertFalse(try restored.confirmPhoto(pendingAfter))
+        try restored.save(pendingAfter)
+        let replay = try XCTUnwrap(restored.dirty(kind: .food_entries).first)
+        let before = try XCTUnwrap(sent.first { $0.id == pending.id })
+        XCTAssertEqual(replay.data["photo_review"], before.data["photo_review"])
+    }
+
     func test_confirmation_is_required_even_for_high_confidence_and_cannot_repeat() async throws {
         let e = try pendingPhoto()
         var high = est
         high.confidence = .high
-        let p = StubProvider([.success(high)])
+        high.items[0].search = "pasta cooked"
+        let table = try XCTUnwrap(FoodMatcher.candidates(for: high.items[0], mine: []).first)
+        let p = StubProvider([.success(high)], replies: [.success(#"{"picks":[0]}"#)])
         await queue(p).runPending()
         let draft = try XCTUnwrap(store.entry(id: e.id))
         XCTAssertTrue(draft.needsReview)
@@ -130,21 +216,95 @@ final class EstimationQueueTests: XCTestCase {
         let logged = try XCTUnwrap(store.entry(id: e.id))
         XCTAssertFalse(logged.edited)
         XCTAssertEqual(logged.status, .logged)
-        XCTAssertEqual(try store.dayTotals(on: e.at).logged.kcal, 520)
+        let expected = table.per100.per100(toGrams: 300)
+        XCTAssertEqual(try store.dayTotals(on: e.at).logged, expected)
         let record = try XCTUnwrap(store.dirty(kind: .food_entries).first)
-        XCTAssertEqual(record.data["totals"], .object(try ExtrasCodec.data(high.totals)))
+        XCTAssertEqual(record.data["totals"], .object(try ExtrasCodec.data(expected)))
     }
 
     func test_adjusted_portion_keeps_original_estimate_and_logs_only_confirmed_amount() async throws {
         let e = try pendingPhoto()
-        await queue(StubProvider([.success(est)])).runPending()
+        var identified = est
+        identified.items[0].search = "pasta cooked"
+        let table = try XCTUnwrap(FoodMatcher.candidates(for: identified.items[0], mine: []).first)
+        await queue(StubProvider([.success(identified)], replies: [.success(#"{"picks":[0]}"#)])).runPending()
         var draft = try XCTUnwrap(store.entry(id: e.id))
         draft.items[0] = try XCTUnwrap(draft.items[0].portion(grams: 150))
         XCTAssertTrue(try store.confirmPhoto(draft))
         let logged = try XCTUnwrap(store.entry(id: e.id))
         XCTAssertEqual(logged.aiOriginal, est)
         XCTAssertTrue(logged.edited)
-        XCTAssertEqual(try store.dayTotals(on: e.at).logged, Nutrients(kcal: 260, proteinG: 9))
+        XCTAssertEqual(try store.dayTotals(on: e.at).logged, table.per100.per100(toGrams: 150))
+    }
+
+    func test_excluding_an_unmatched_food_needs_a_current_draft() async throws {
+        let e = try pendingPhoto()
+        var estimate = est
+        estimate.items[0].search = "pasta cooked"
+        let known = try XCTUnwrap(FoodMatcher.candidates(for: estimate.items[0], mine: []).first)
+        estimate.items.append(.init(name: "House sauce", grams: 80, kcal: 400))
+        let p = StubProvider([.success(estimate)], replies: [.success(#"{"picks":[0]}"#)])
+        await queue(p).runPending()
+
+        let draft = try XCTUnwrap(store.entry(id: e.id))
+        XCTAssertFalse(draft.canConfirmTableDraft)
+        XCTAssertFalse(try store.confirmPhoto(draft, replacing: draft))
+        var onlyMatched = draft
+        onlyMatched.items.removeLast()
+        XCTAssertTrue(onlyMatched.canConfirmTableDraft)
+
+        // A newer estimate or edit wins over a sheet that was already open.
+        try store.updateEntry(id: e.id) { $0.note = "Newer revision"; return true }
+        XCTAssertFalse(try store.confirmPhoto(onlyMatched, replacing: draft))
+        let latest = try XCTUnwrap(store.entry(id: e.id))
+        var excluding = latest
+        excluding.items.removeLast()
+        XCTAssertTrue(try store.confirmPhoto(excluding, replacing: latest))
+        XCTAssertEqual(try store.dayTotals(on: e.at).logged, known.per100.per100(toGrams: 300))
+    }
+
+    func test_restoring_legacy_photo_sanitizes_pending_and_keeps_logged_nutrients() throws {
+        let now = Date()
+        var legacy = FoodEntry.new(at: now, meal: .lunch, method: .photo_ai, status: .pending,
+                                   items: est.items.map(\.entryItem))
+        legacy.aiOriginal = est
+        var logged = legacy
+        logged.id = UUID().uuidString
+        logged.status = .logged
+        let records = try [legacy, logged].map {
+            try SyncRecord(id: $0.id, updatedAt: now, deleted: false, data: ExtrasCodec.data($0))
+        }
+        try store.replaceAll(fromRestore: RestoreSnapshot(foods: [], meals: [], targets: [], entries: records))
+        let read = try XCTUnwrap(store.entry(id: legacy.id))
+        XCTAssertEqual(read.items[0].id, legacy.items[0].id)
+        XCTAssertEqual(read.items[0].grams, legacy.items[0].grams)
+        XCTAssertTrue(read.items[0].needsFoodMatch)
+        XCTAssertFalse(try store.confirmPhoto(read))
+        XCTAssertEqual(try store.entry(id: logged.id)?.items, logged.items)
+        XCTAssertEqual(try store.dayTotals(on: now), DayTotals(logged: est.totals, pendingCount: 1))
+    }
+
+    func test_pre_identifier_draft_can_be_rematched_and_confirmed() throws {
+        let photo = try pendingPhoto()
+        var old = photo
+        old.aiOriginal = est
+        old.items = est.items.map(\.entryItem)
+        var legacyJSON = try XCTUnwrap(JSONSerialization.jsonObject(with: ExtrasCodec.dbEncoder.encode(old)) as? [String: Any])
+        var items = try XCTUnwrap(legacyJSON["items"] as? [[String: Any]])
+        items[0].removeValue(forKey: "id")
+        legacyJSON["items"] = items
+        let blob = String(decoding: try JSONSerialization.data(withJSONObject: legacyJSON), as: UTF8.self)
+        try store.db.write { db in
+            try db.execute(sql: "UPDATE entry SET json = ? WHERE id = ?", arguments: [blob, photo.id])
+        }
+
+        let start = try XCTUnwrap(store.entry(id: photo.id))
+        let reread = try XCTUnwrap(store.entry(id: photo.id))
+        XCTAssertEqual(start.items.map(\.id), reread.items.map(\.id))
+        var rematched = start
+        let food = try XCTUnwrap(GenericFoods.shared.search("pasta cooked").first)
+        rematched.items[0] = try XCTUnwrap(rematched.items[0].usingFood(food))
+        XCTAssertTrue(try store.confirmPhoto(rematched, replacing: start))
     }
 
     func test_manual_fallback_requires_real_items_and_beats_late_result() async throws {
@@ -224,7 +384,7 @@ final class EstimationQueueTests: XCTestCase {
         let after = try XCTUnwrap(store.entry(id: e.id))
         XCTAssertEqual(after.status, .pending)
         XCTAssertEqual(after.attempts, 1)
-        XCTAssertEqual(after.error, ProviderError.rateLimited.message)
+        XCTAssertEqual(after.error, ProviderError.rateLimited.stored)
     }
 
     func test_refusal_marks_failed() async throws {

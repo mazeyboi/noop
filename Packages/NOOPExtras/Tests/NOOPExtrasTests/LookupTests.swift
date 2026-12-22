@@ -40,6 +40,18 @@ final class LookupTests: XCTestCase {
         XCTAssertNil(food)
     }
 
+    func test_off_product_without_nutrients_is_treated_as_unknown() async throws {
+        let t = FakeTransport([.http(200, fixture("off_nonutrients.json"))])
+        let food = try await off(t).product(barcode: "5740000999990")
+        XCTAssertNil(food)
+    }
+
+    func test_off_user_agent_carries_the_app_version() async throws {
+        let t = FakeTransport([.http(200, fixture("off_product.json"))])
+        _ = try await OpenFoodFacts(transport: t, store: store, appVersion: "2.3").product(barcode: "5741000123456")
+        XCTAssertEqual(t.requests[0].value(forHTTPHeaderField: "User-Agent"), "NOOPExtras/2.3 (personal fork of NOOP)")
+    }
+
     func test_off_uses_cache() async throws {
         let t = FakeTransport([.http(200, fixture("off_product.json"))])
         _ = try await off(t).product(barcode: "5741000123456")
@@ -59,6 +71,14 @@ final class LookupTests: XCTestCase {
         XCTAssertEqual(t.requests.count, 0)
     }
 
+    func test_off_search_asks_denmark_first_and_the_world_when_that_is_busy() async throws {
+        let hit = #"{"hits":[{"code":"5741","product_name":"Faxe Kondi","brands":["xx:Royal Unibrew"],"nutriments":{"energy-kcal_100g":41}}]}"#
+        let t = FakeTransport([.http(503, Data("<html>".utf8)), .http(200, Data(hit.utf8))])
+        let foods = try await off(t).search("faxe kondi")
+        XCTAssertEqual(foods.map(\.displayName), ["Faxe Kondi \u{00B7} Royal Unibrew"])
+        XCTAssertEqual(t.requests.map { $0.url?.host() }, ["dk.openfoodfacts.org", "search.openfoodfacts.org"])
+    }
+
     func test_off_search_skips_nameless() async throws {
         let t = FakeTransport([.http(200, fixture("off_search.json"))])
         let foods = try await off(t).search("skyr")
@@ -76,6 +96,19 @@ final class LookupTests: XCTestCase {
         XCTAssertEqual(first?.source, .generic)
         XCTAssertGreaterThan(GenericFoods.shared.count, 5000)
         XCTAssertTrue(GenericFoods.shared.search("").isEmpty)
+    }
+
+    func test_frida_comes_first_in_danish_and_english() {
+        let da = GenericFoods.shared.search("jordbær, rå")
+        XCTAssertEqual(da.first?.name, "Strawberry, raw")   // Danish search, English name shown
+        XCTAssertTrue(da.first?.id.hasPrefix("frida-") ?? false)
+        XCTAssertEqual(da.first?.per100.kcal ?? 0, 38.46, accuracy: 0.01)
+        XCTAssertEqual(GenericFoods.shared.search("strawberry raw").first?.name, "Strawberry, raw")
+        let id = da.first!.id
+        XCTAssertEqual(GenericFoods.shared.food(id: id)?.name, "Strawberry, raw")
+        XCTAssertTrue(GenericFoods.shared.search("oats").contains { $0.id.hasPrefix("usda-") })
+        XCTAssertGreaterThan(GenericFoods.shared.count, 6000)
+        XCTAssertTrue(GenericFoods.attribution.contains("Frida, DTU Fødevareinstituttet (CC-BY 4.0)"))
     }
 
     func test_generic_ids_are_stable() {

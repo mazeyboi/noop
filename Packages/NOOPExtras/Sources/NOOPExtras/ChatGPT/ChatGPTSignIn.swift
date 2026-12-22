@@ -330,6 +330,23 @@ public enum ChatGPTSignIn {
         }
     }
 
+    /// What "Auto" uses: the newest `mini`, else the newest `nano`, else the newest general model. Food photos are simple.
+    /// The list carries no price or vision info, so this goes by the slug.
+    public static func cheapestChatModel(in slugs: [String]) -> String? {
+        for tier in ["mini", "nano"] {
+            let tiered = slugs.filter { s in
+                let parts = s.lowercased().split(separator: "-")
+                return parts.first == "gpt" && parts.contains(Substring(tier)) && Set(parts).isDisjoint(with: ["codex", "oss", "pro"])
+            }
+            if let best = tiered.max(by: { versionKey($0).lexicographicallyPrecedes(versionKey($1)) }) { return best }
+        }
+        return recommendedChatModel(in: slugs)
+    }
+
+    private static func versionKey(_ slug: String) -> [Int] {
+        (slug.split(separator: "-").dropFirst().first ?? "").split(separator: ".").map { Int($0) ?? 0 }
+    }
+
     /// The newest general GPT model the plan offers, e.g. `gpt-6.2-sol`. Coding models, the small tiers and the slow
     /// `pro` tier are passed over. Read from the list, because it changes with every OpenAI release.
     public static func recommendedChatModel(in slugs: [String]) -> String? {

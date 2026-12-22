@@ -95,13 +95,17 @@ public actor ChatGPTAuth {
         }
     }
 
-    /// The newest general model the plan offers, looked up once per app start.
-    func recommendedModel() async throws -> String {
-        if let model { return model }
+    /// The models the plan lists, for the picker in Settings.
+    public func availableModels() async throws -> [String] {
         let req = try URLRequest.json(ChatGPTSignIn.modelsEndpoint, method: "GET",
                                       headers: ["Authorization": "Bearer \(try await accessToken())"])
-        let slugs = ChatGPTSignIn.modelSlugs(fromModelsResponse: try await sendPlanRequest(req, transport: transport))
-        guard let best = ChatGPTSignIn.recommendedChatModel(in: slugs) else { throw ProviderError.planNotAllowed }
+        return ChatGPTSignIn.modelSlugs(fromModelsResponse: try await sendPlanRequest(req, transport: transport))
+    }
+
+    /// What "Auto" uses (cheap and fast), looked up once per app start.
+    func recommendedModel() async throws -> String {
+        if let model { return model }
+        guard let best = ChatGPTSignIn.cheapestChatModel(in: try await availableModels()) else { throw ProviderError.planNotAllowed }
         model = best
         return best
     }
@@ -119,7 +123,7 @@ public actor ChatGPTAuth {
                        previous: ChatGPTSignIn.Credential?) async throws -> ChatGPTSignIn.Credential {
         let data: Data, resp: HTTPURLResponse
         do { (data, resp) = try await transport.send(form(ChatGPTSignIn.tokenEndpoint, body)) }
-        catch { throw ProviderError.from(urlError: error) ?? .offline }
+        catch { throw ProviderError.from(transport: error) }
         if resp.statusCode >= 500 { throw ProviderError.server(resp.statusCode) }
         if resp.statusCode == 429 { throw ProviderError.rateLimited }
         switch ChatGPTSignIn.credential(fromTokenResponse: data, clientID: clientID, nonce: nonce, previous: previous, now: Date()) {
@@ -135,11 +139,33 @@ public actor ChatGPTAuth {
 /// Plan refusals arrive with several statuses, so their code is read before the status is.
 func sendPlanRequest(_ req: URLRequest, transport: HTTPTransport) async throws -> Data {
     let data: Data, resp: HTTPURLResponse
-    do { (data, resp) = try await transport.send(req) } catch { throw ProviderError.from(urlError: error) ?? .offline }
-    if (200..<300).contains(resp.statusCode) { return data }
-    if let refusal = ChatGPTSignIn.planRefusal(in: data) { throw ProviderError.from(refusal) }
-    if resp.statusCode == 401 { throw ProviderError.signInAgain }
-    throw ProviderError.from(status: resp.statusCode, body: data) ?? .server(resp.statusCode)
+    do { (data, resp) = try await transport.send(req) } catch { throw ProviderError.from(transport: error) }
+    let status = resp.statusCode
+    if (200..<300).contains(status) { return data }
+    if let refusal = ChatGPTSignIn.planRefusal(in: data) {
+        if case .unsupported = refusal { throw ProviderError.badRequest(planText(status: status, data)) }
+        throw ProviderError.from(refusal)
+    }
+    if status == 401 { throw ProviderError.signInAgain }
+    switch ProviderError.from(status: status, body: data) ?? .server(status) {
+    case .auth, .badRequest: throw ProviderError.badRequest(planText(status: status, data))   // the body says why
+    case let other: throw other
+    }
+}
+
+/// "HTTP 400: code (param): message", from whatever shape the refusal came in.
+func planText(status: Int, _ data: Data) -> String {
+    var code: String?, param: String?, text: String?
+    if let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] {
+        let err = (obj["error"] as? [String: Any]) ?? (obj["detail"] as? [String: Any]) ?? obj
+        code = err["code"] as? String; param = err["param"] as? String
+        text = (err["message"] as? String) ?? (obj["error"] as? String) ?? (obj["detail"] as? String)
+    } else {
+        text = String(decoding: data.prefix(200), as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+    let codePart = code.map { c in param.map { p in "\(c) (\(p))" } ?? c }
+    let what = [codePart, text].compactMap { $0 }.filter { !$0.isEmpty }
+    return "HTTP \(status)" + (what.isEmpty ? "" : ": " + what.joined(separator: ": "))
 }
 
 extension ProviderError {

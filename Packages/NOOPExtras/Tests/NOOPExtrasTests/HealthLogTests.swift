@@ -8,7 +8,6 @@ final class HealthLogTests: XCTestCase {
     let productID = "01020304-0000-4040-8888-000000000001"
     var store: ExtrasStore!
     var transport: FakeTransport!
-    var noop: FakeNOOP!
     var engine: SyncEngine!
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     let products = """
@@ -20,10 +19,9 @@ final class HealthLogTests: XCTestCase {
     override func setUpWithError() throws {
         store = try ExtrasStore(db: ExtrasDatabase.inMemory(), now: { [now] in now })
         transport = FakeTransport()
-        noop = FakeNOOP()
         let config = SyncConfig(baseURL: URL(string: "https://example.test/api/v1")!, token: "tok")
         engine = try SyncEngine(store: store, api: SyncAPI(config: config, transport: transport),
-                                reader: noop, photos: PhotoStore(directory: directory, store: store), now: { [now] in now })
+                                photos: PhotoStore(directory: directory, store: store), now: { [now] in now })
     }
 
     override func tearDown() { try? FileManager.default.removeItem(at: directory) }
@@ -37,7 +35,7 @@ final class HealthLogTests: XCTestCase {
         do {
             let db = try DatabaseQueue(path: url.path)
             try ExtrasDatabase.migrator.migrate(db, upTo: "v1")
-            // what the v1 app wrote (today's save also reads foodFix, which v1 did not have)
+            // what an older app wrote (a save today also reads foodFix, which that app did not have)
             let e = FoodEntry.new(at: now, meal: .lunch, method: .quick_add)
             try db.write { try $0.execute(sql: "INSERT INTO entry (id, json, updatedAt, deleted, dirty, at, status) VALUES (?, ?, ?, 0, 1, ?, ?)",
                 arguments: [e.id, String(decoding: try ExtrasCodec.dbEncoder.encode(e), as: UTF8.self),
@@ -56,6 +54,17 @@ final class HealthLogTests: XCTestCase {
         XCTAssertEqual(try second.entries(on: now).count, 1)
         XCTAssertEqual(try second.dirtyHealth().first?.id, entry.id)
         XCTAssertEqual(try second.healthDay(on: now).entries.first?.value.kg, 76.4)
+    }
+
+    func testTypedWeightIsSentAsAWeighInThroughTheOutbox() async throws {
+        var e = HealthEntry(type: .weight, at: now)
+        e.data.kg = 81.3
+        try store.saveHealth(e)
+        transport.replies = [reply()]
+        _ = await engine.syncAll(force: true)
+        XCTAssertEqual(transport.body(0).path("records", 0, "data", "type") as? String, "weight")
+        XCTAssertEqual(transport.body(0).path("records", 0, "data", "kg") as? Double, 81.3)
+        XCTAssertTrue(try store.dirtyHealth().isEmpty)
     }
 
     func testHealthValidation() throws {
@@ -78,23 +87,20 @@ final class HealthLogTests: XCTestCase {
         XCTAssertEqual(try store.dirtyHealth().count, 3)
     }
 
-    func testOldServerCannotBlockHRAndInvalidRepliesDoNotAcknowledge() async throws {
-        let day = Calendar.current.startOfDay(for: now)
-        noop.hr = ["w": [day: ("fp", [SyncRecord(id: "m", updatedAt: now, deleted: false, data: [:])])]]
+    func testOldServerAndInvalidRepliesDoNotAcknowledge() async throws {
         var e = HealthEntry(type: .weight, at: now)
         e.data.kg = 76.4
         try store.saveHealth(e)
-        transport.replies = [.http(200, Data(#"{"applied":1}"#.utf8)), .http(404, Data()),
+        transport.replies = [.http(404, Data()),
                              .http(200, Data(#"{"products":[]}"#.utf8)), .http(409, Data()), reply()]
         let result = await engine.syncAll(force: true)
-        XCTAssertEqual(result.sent[.hr_minute], 1)
         XCTAssertNil(result.error)
         XCTAssertEqual(result.healthError, .http(404))
-        XCTAssertEqual(transport.requests.map { $0.url!.path }, ["/api/v1/ingest/hr_minute", "/api/v1/health/sync"])
-        guard transport.requests.count == 2 else { return }
-        XCTAssertEqual(transport.body(1).path("records", 0, "data", "version") as? Int, 1)
-        XCTAssertEqual(transport.body(1).path("records", 0, "data", "at") as? String, "2026-12-17T10:00:00.000Z")
-        XCTAssertEqual(transport.body(1).path("records", 0, "id") as? String, e.id.lowercased())
+        XCTAssertEqual(transport.requests.map { $0.url!.path }, ["/api/v1/health/sync"])
+        guard transport.requests.count == 1 else { return }
+        XCTAssertEqual(transport.body(0).path("records", 0, "data", "version") as? Int, 1)
+        XCTAssertEqual(transport.body(0).path("records", 0, "data", "at") as? String, "2026-12-17T10:00:00.000Z")
+        XCTAssertEqual(transport.body(0).path("records", 0, "id") as? String, e.id.lowercased())
         for error in [SyncError.invalidResponse, .http(409)] {
             let retry = await engine.syncAll(force: true)
             XCTAssertEqual(retry.healthError, error)
@@ -102,7 +108,7 @@ final class HealthLogTests: XCTestCase {
         }
         _ = await engine.syncAll(force: true)
         XCTAssertTrue(try store.dirtyHealth().isEmpty)
-        XCTAssertEqual(transport.requests.last?.httpBody, transport.requests[1].httpBody)
+        XCTAssertEqual(transport.requests.last?.httpBody, transport.requests[0].httpBody)
     }
 
     func testAcknowledgementDoesNotClearEditMadeInFlight() async throws {
@@ -132,8 +138,8 @@ final class HealthLogTests: XCTestCase {
         let a = try store.saveHealth(HealthEntry(product: product, slot: "AM", at: now, status: .taken))
         let b = try store.saveHealth(HealthEntry(product: product, slot: nil, at: now, status: .taken))
         XCTAssertNotEqual(a.id, b.id)
-        XCTAssertEqual(start.planned.done, 0)
-        let after = try store.healthDay(on: now).planned   // the extra dose is not one of the two planned ones
+        XCTAssertEqual(start.planned(.medicine).done, 0)
+        let after = try store.healthDay(on: now).planned(.medicine)   // the extra dose is not one of the two planned ones
         XCTAssertEqual(after.done, 1)
         XCTAssertEqual(after.total, 2)
         let fixes = #"[{"id":"\#(a.id)","fix":{"status":"skipped","at":"2026-12-17T11:30:00Z"}}]"#
@@ -225,7 +231,7 @@ extension HealthLogTests {
         XCTAssertEqual(row?.conflict, true)
     }
 
-    func testMalformedCorrectionDoesNotClearDirtyOrReplaceList() async throws {
+    func testCorrectionOfAFieldTheEntryDoesNotHaveIsIgnored() async throws {
         transport.replies = [reply()]
         _ = await engine.syncAll(force: true)
         var weight = HealthEntry(type: .weight, at: now)
@@ -234,10 +240,11 @@ extension HealthLogTests {
         let bad = #"{"products":[],"corrections":[{"id":"\#(weight.id)","fix":{"status":"taken"}}]}"#
         transport.replies = [.http(200, Data(bad.utf8))]
         let result = await engine.syncAll(force: true)
-        XCTAssertEqual(result.healthError, .invalidResponse)
+        XCTAssertNil(result.healthError)
         let day = try store.healthDay(on: now)
-        XCTAssertEqual(day.pending, 1)
-        XCTAssertEqual(day.products.count, 2)
+        XCTAssertEqual(day.pending, 0)
+        XCTAssertEqual(day.entries.first?.value.kg, 65)
+        XCTAssertEqual(day.entries.first?.corrected, false)
     }
 
     func testTimeCorrectionMovesRecordAcrossLocalMidnightWithoutMutatingSource() async throws {
@@ -311,14 +318,14 @@ extension HealthLogTests {
 }
 
 extension HealthLogTests {
-    func testInvalidCorrectionForYetUnrestoredRecordCannotAcknowledgeUploads() async throws {
+    func testInvalidCorrectionForYetUnrestoredRecordDoesNotBlockUploads() async throws {
         var note = HealthEntry(type: .note, at: now)
         note.data.text = "Pending"
         try store.saveHealth(note)
         transport.replies = [reply(#"[{"id":"01020304-0000-4040-8888-000000000003","fix":{"status":"uncertain"}}]"#)]
         let result = await engine.syncAll(force: true)
-        XCTAssertEqual(result.healthError, .invalidResponse)
-        XCTAssertEqual(try store.dirtyHealth().count, 1)
+        XCTAssertNil(result.healthError)
+        XCTAssertTrue(try store.dirtyHealth().isEmpty)
     }
 }
 
@@ -340,8 +347,22 @@ extension HealthLogTests {
         var weight = HealthEntry(type: .weight, at: now)
         weight.data.kg = 65
         try store.saveHealth(weight)
-        transport.replies = [.http(500, Data()), reply()]
-        let report = await engine.syncAll(force: true)
+        let healthReply = reply()
+        transport.handler = { request in
+            request.url?.path == "/api/v1/health/sync" ? healthReply : .http(500, Data())
+        }
+        let refreshed = expectation(description: "UI can read the fresh dose list before food upload")
+        let store = try XCTUnwrap(self.store)
+        let transport = try XCTUnwrap(self.transport)
+        let now = self.now
+        let report = await engine.syncAll(force: true) {
+            XCTAssertEqual(transport.requests.map { $0.url?.path }, ["/api/v1/ingest/food_entries", "/api/v1/health/sync"])
+            XCTAssertEqual(try? store.healthDay(on: now).refreshedAt, now)
+            refreshed.fulfill()
+        }
+        await fulfillment(of: [refreshed], timeout: 1)
+        XCTAssertEqual(transport.requests.map { $0.url?.path },
+                       ["/api/v1/ingest/food_entries", "/api/v1/health/sync"])
         XCTAssertEqual(report.error, .http(500))
         XCTAssertEqual(report.healthSent, 1)
         XCTAssertTrue(try store.dirtyHealth().isEmpty)
@@ -364,9 +385,147 @@ extension HealthLogTests {
 extension HealthLogTests {
     func testQuarantinedMealsBlockReplacement() throws {
         let snapshot = RestoreSnapshot(foods: [], meals: [], targets: [], entries: [])
-        try store.quarantine(kind: .hr_minute, id: "hr", error: "Bad sample", payload: "{}")
-        XCTAssertFalse(try store.hasUnsyncedChanges())
         try store.quarantine(kind: .food_entries, id: "meal", error: "Rejected", payload: "{}")
         XCTAssertThrowsError(try store.replaceAll(fromRestore: snapshot, force: false))
+    }
+}
+
+extension HealthLogTests {
+    var honolulu: Calendar {
+        var c = Calendar(identifier: .gregorian)
+        c.timeZone = TimeZone(identifier: "Pacific/Honolulu")!
+        return c
+    }
+
+    func learn(_ features: String?) throws {
+        let json = #"{"products":[],"corrections":[]"# + (features.map { #","features":\#($0)"# } ?? "") + "}"
+        try store.acceptHealth(try ExtrasCodec.wireDecoder.decode(HealthReply.self, from: Data(json.utf8)), sent: [])
+    }
+
+    func symptom(_ type: HealthType) -> HealthEntry {
+        // 29 March 12:00 in UTC-10 is 30 March 22:00Z.
+        var e = HealthEntry(type: type, at: ExtrasCodec.parseWireDate("2026-03-29T22:00:00Z")!)
+        e.data.text = "Sample"
+        e.data.severity = 4
+        return e
+    }
+
+    func wire(_ e: HealthEntry) throws -> String { String(decoding: try ExtrasCodec.wireEncoder.encode(e), as: UTF8.self) }
+
+    func testReplyDecodesWithAndWithoutFeatures() throws {
+        let a = try ExtrasCodec.wireDecoder.decode(HealthReply.self, from: Data(#"{"products":[],"corrections":[],"features":["symptom_day"]}"#.utf8))
+        XCTAssertEqual(a.features, ["symptom_day"])
+        let b = try ExtrasCodec.wireDecoder.decode(HealthReply.self, from: Data(#"{"products":[],"corrections":[]}"#.utf8))
+        XCTAssertNil(b.features)
+    }
+
+    func testSymptomGetsPhoneDayOnlyWhenServerSupportsIt() throws {
+        for type in [HealthType.illness, .migraine] {
+            try learn(#"["symptom_day"]"#)
+            let with = try store.saveHealth(symptom(type), calendar: honolulu)
+            XCTAssertEqual(with.data.day, "2026-03-29")
+            XCTAssertTrue(try wire(with).contains(#""day":"2026-03-29""#))
+            try learn(nil)
+            let without = try store.saveHealth(symptom(type), calendar: honolulu)
+            XCTAssertNil(without.data.day)
+            XCTAssertFalse(try wire(without).contains(#""day""#))
+        }
+    }
+
+    func testOtherTypesNeverGetDay() throws {
+        try learn(#"["symptom_day"]"#)
+        var w = HealthEntry(type: .weight, at: now)
+        w.data.kg = 70
+        XCTAssertNil(try store.saveHealth(w).data.day)
+    }
+
+    func testDayIsFixedPerVersionAndRetryIsIdentical() throws {
+        try learn(#"["symptom_day"]"#)
+        let saved = try store.saveHealth(symptom(.migraine), calendar: honolulu)
+        try learn(nil)  // server downgrade must not change the stored version
+        let stored = try XCTUnwrap(try store.dirtyHealth().first)
+        XCTAssertEqual(try wire(stored), try wire(saved))
+        XCTAssertEqual(stored.data.day, "2026-03-29")
+        // An edit decides again under the current feature set.
+        var edit = stored
+        edit.data.severity = 5
+        XCTAssertNil(try store.saveHealth(edit, calendar: honolulu).data.day)
+    }
+
+    func testOlderEntryWithoutDayDecodes() throws {
+        let json = #"{"id":"01020304-0000-4040-8888-000000000009","updated_at":"2026-03-29T22:00:00Z","deleted":false,"data":{"type":"migraine","version":1,"at":"2026-03-29T22:00:00Z","text":"x","severity":3}}"#
+        let e = try ExtrasCodec.wireDecoder.decode(HealthEntry.self, from: Data(json.utf8))
+        XCTAssertNil(e.data.day)
+    }
+}
+
+extension HealthLogTests {
+    func testOfflineHealthFailureSkipsFoodAndPhotoPhases() async throws {
+        try store.save(FoodEntry.new(at: now, meal: .lunch, method: .quick_add))
+        var note = HealthEntry(type: .note, at: now)
+        note.data.text = "Sample"
+        try store.saveHealth(note)
+        transport.handler = { _ in .error(URLError(.timedOut)) }
+        let result = await engine.syncAll(force: true)
+        XCTAssertEqual(result.healthError, .unreachable)
+        XCTAssertEqual(result.error, .unreachable)
+        XCTAssertEqual(transport.requests.count, 1)
+    }
+}
+
+extension HealthLogTests {
+    func testFoodIsSentBeforeTheHealthReplyIsAsked() async throws {
+        try store.save(FoodEntry.new(at: now, meal: .lunch, method: .quick_add))
+        var weight = HealthEntry(type: .weight, at: now)
+        weight.data.kg = 65
+        try store.saveHealth(weight)
+        let healthReply = reply()
+        transport.handler = { request in
+            request.url?.path == "/api/v1/health/sync" ? healthReply : .http(200, Data(#"{"received":1,"applied":1}"#.utf8))
+        }
+        let report = await engine.syncAll(force: true)
+        XCTAssertNil(report.error)
+        XCTAssertEqual(transport.requests.map { $0.url?.path }, ["/api/v1/ingest/food_entries", "/api/v1/health/sync"])
+    }
+
+    func testHealthEditOverASomaCorrectionSendsReplacesFix() throws {
+        var draft = HealthEntry(type: .weight, at: now)
+        draft.data.kg = 70
+        let original = try store.saveHealth(draft)
+        let plain = try store.saveHealth(original)
+        XCTAssertNil(plain.data.replacesFix)                       // nothing to replace: wire format unchanged
+        let fix = HealthCorrection(id: original.id, fix: ["kg": .number(72)])
+        try store.acceptHealth(HealthReply(products: [], corrections: [fix]), sent: [])
+
+        var edit = try store.dirtyHealth()[0]
+        edit.data.at = now.addingTimeInterval(-600)
+        let saved = try store.saveHealth(edit)
+        XCTAssertEqual(saved.data.replacesFix, true)
+        let wire = try JSONSerialization.jsonObject(with: ExtrasCodec.wireEncoder.encode(saved)) as? [String: Any]
+        XCTAssertEqual(wire?.path("data", "replaces_fix") as? Bool, true)
+
+        try store.acceptHealth(HealthReply(products: [], corrections: []), sent: [saved])   // Soma cleared the fix
+        var again = saved
+        again.data.at = now.addingTimeInterval(-1200)
+        XCTAssertNil(try store.saveHealth(again).data.replacesFix)
+    }
+}
+
+extension HealthLogTests {
+    func testStrapDataIsSentAfterTheLogAndItsFailureDoesNotTouchTheLog() async throws {
+        let strap = FakeNOOP()
+        strap.byKind[.daily_metrics] = [SyncRecord(id: "d|1", updatedAt: now, deleted: false, data: ["day": .string("2026-12-17")])]
+        let config = SyncConfig(baseURL: URL(string: "https://h.example/api/v1")!, token: "t")
+        let photos = try PhotoStore(directory: directory, store: store)
+        let engine = SyncEngine(store: store, api: SyncAPI(config: config, transport: transport), reader: strap, photos: photos)
+        var weight = HealthEntry(type: .weight, at: now)
+        weight.data.kg = 80
+        try store.saveHealth(weight)
+        transport.replies = [reply(), .http(500, Data())]
+        let result = await engine.syncAll(force: true)
+        XCTAssertEqual(transport.requests.map { $0.url!.path }, ["/api/v1/health/sync", "/api/v1/ingest/daily_metrics"])
+        XCTAssertNil(result.healthError)
+        XCTAssertEqual(result.error, .http(500))
+        XCTAssertTrue(try store.dirtyHealth().isEmpty)
     }
 }

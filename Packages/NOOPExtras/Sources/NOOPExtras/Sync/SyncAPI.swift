@@ -130,8 +130,15 @@ public struct SyncAPI: Sendable {
         let detail: Detail
     }
 
+    struct HealthBatch: Encodable {
+        var records: [HealthEntry]
+        /// Tells Soma to answer 200 with `rejected` instead of a 409 for the whole batch.
+        var acceptsRejected = true
+        enum CodingKeys: String, CodingKey { case records, acceptsRejected = "accepts_rejected" }
+    }
+
     func syncHealth(_ records: [HealthEntry]) async throws -> HealthReply {
-        let body = try ExtrasCodec.wireEncoder.encode(["records": records])
+        let body = try ExtrasCodec.wireEncoder.encode(HealthBatch(records: records))
         let (data, code) = try await send(request("health/sync", method: "POST", body: body,
                                                contentType: "application/json", timeout: 60), ok: [200, 409])
         if code == 409 {

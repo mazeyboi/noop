@@ -29,22 +29,24 @@ final class FoodMatcherTests: XCTestCase {
 
     func test_dry_food_is_never_offered_for_a_cooked_one() {
         // Cooked rice is about 130 kcal per 100 g, dry rice about 360.
-        let found = FoodMatcher.candidates(for: item("Ris", "rice white", grams: 100, kcal: 130), mine: [])
+        let found = FoodMatcher.candidates(for: item("Ris", "rice white cooked", grams: 100, kcal: 0), mine: [])
         XCTAssertFalse(found.isEmpty)
         XCTAssertTrue(found.allSatisfy { $0.per100.kcal < 200 }, "\(found.map(\.name))")
     }
 
-    func test_no_match_keeps_the_ai_numbers() async {
+    func test_declined_match_keeps_grams_and_drops_ai_numbers() async {
         let p = StubProvider([], replies: [.success(#"{"picks":[-1]}"#)])
         let out = await match([item("Kylling", "chicken breast", grams: 150, kcal: 240, protein: 40)], p)
         XCTAssertNil(out[0].foodId)
-        XCTAssertEqual(out[0].nutrients.kcal, 240)
+        XCTAssertEqual(out[0].grams, 150)
+        XCTAssertEqual(out[0].nutrients, .zero)
     }
 
     func test_food_the_database_lacks_needs_no_second_call() async {
         let p = StubProvider([])
         let out = await match([item("Frikadeller", "", grams: 150, kcal: 330), item("Leverpostej", nil, grams: 20, kcal: 50)], p)
-        XCTAssertEqual(out.map(\.nutrients.kcal), [330, 50])
+        XCTAssertEqual(out.map(\.grams), [150, 20])
+        XCTAssertEqual(out.map(\.nutrients), [.zero, .zero])
         XCTAssertEqual(p.replyCalls, 0)
     }
 
@@ -54,15 +56,19 @@ final class FoodMatcherTests: XCTestCase {
                       .success(#"{"picks":[99]}"#)] {
             let out = await match([chicken], StubProvider([], replies: [reply]))
             XCTAssertNil(out[0].foodId)
-            XCTAssertEqual(out[0].nutrients.kcal, 240)
+            XCTAssertEqual(out[0].grams, 150)
+            XCTAssertEqual(out[0].nutrients, .zero)
         }
     }
 
-    func test_own_foods_come_before_the_database() throws {
+    func test_previously_used_table_foods_rank_first_without_including_custom_nutrients() throws {
         let skyr = Food(id: "mine", name: "Skyr naturel", brand: "Arla", source: .custom,
                         per100: Nutrients(kcal: 63, proteinG: 11, carbsG: 4))
-        let found = FoodMatcher.candidates(for: item("Skyr", "yogurt plain", grams: 200, kcal: 130), mine: [skyr])
-        XCTAssertEqual(found.first?.id, "mine")
+        let query = item("Skyr", "yogurt plain", grams: 200, kcal: 0)
+        let reused = try XCTUnwrap(FoodMatcher.candidates(for: query, mine: []).last)
+        let found = FoodMatcher.candidates(for: query, mine: [skyr, reused])
+        XCTAssertEqual(found.first?.id, reused.id)
+        XCTAssertFalse(found.contains { $0.id == skyr.id })
         XCTAssertTrue(found.count > 1)
     }
 
@@ -140,8 +146,8 @@ final class FoodMatcherTests: XCTestCase {
         var e = FoodEntry.new(at: Date(), meal: .dinner, method: .photo_ai, status: .pending)
         e.photoId = try photos.save(jpeg: sampleJPEG)
         try store.save(e)
-        func est(_ kcal: Double) -> FoodEstimate {
-            FoodEstimate(items: [item("Sovs", "", grams: 200, kcal: kcal)], confidence: .low, note: "")
+        func est(_ grams: Double) -> FoodEstimate {
+            FoodEstimate(items: [item("Sovs", "", grams: grams, kcal: 200)], confidence: .low, note: "")
         }
         let p = StubProvider([.success(est(100)), .failure(.offline), .success(est(300))])
         let queue = EstimationQueue(store: store, photos: photos, provider: { p })
@@ -149,17 +155,23 @@ final class FoodMatcherTests: XCTestCase {
 
         let failed = await queue.estimateAgain(entryId: e.id, hint: "made with cream")
         XCTAssertEqual(failed, .offline)
-        XCTAssertEqual(try store.entry(id: e.id)?.totals.kcal, 100)
+        XCTAssertEqual(try store.entry(id: e.id)?.items.first?.grams, 100)
         XCTAssertNil(try store.entry(id: e.id)?.hint)
 
         let worked = await queue.estimateAgain(entryId: e.id, hint: "made with cream")
         XCTAssertNil(worked)
         let after = try XCTUnwrap(store.entry(id: e.id))
-        XCTAssertEqual(after.totals.kcal, 300)
+        XCTAssertEqual(after.items.first?.grams, 300)
+        XCTAssertEqual(after.totals, .zero)
         XCTAssertEqual(after.hint, "made with cream")
         XCTAssertTrue(after.needsReview)
 
-        XCTAssertTrue(try store.confirmPhoto(after))
+        var rematched = after
+        let sauce = try XCTUnwrap(GenericFoods.shared.search("sauce tomato").first)
+        rematched.items[0] = try XCTUnwrap(after.items[0].usingFood(sauce))
+        XCTAssertEqual(rematched.items[0].id, after.items[0].id)
+        XCTAssertEqual(rematched.items[0].nutrients, sauce.per100.per100(toGrams: 300))
+        XCTAssertTrue(try store.confirmPhoto(rematched, replacing: after))
         let late = await queue.estimateAgain(entryId: e.id, hint: "x")
         XCTAssertNotNil(late, "a logged meal is never replaced")
         XCTAssertEqual(p.calls, 3)

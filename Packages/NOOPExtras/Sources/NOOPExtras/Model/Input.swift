@@ -29,21 +29,33 @@ public struct DaySelection: Equatable, Sendable {
         followsToday = true
     }
 
+    /// When the last earlier day was picked. A picked day is kept for half an hour, so it can't catch a later meal.
+    private var pickedAt: Date?
+    static let keepPicked: TimeInterval = 30 * 60
+
     /// Call when the app or screen becomes active.
     public mutating func refresh(now: Date, calendar: Calendar = .current) {
+        if let pickedAt, now.timeIntervalSince(pickedAt) > Self.keepPicked { followsToday = true }
         if followsToday { day = calendar.startOfDay(for: now) }
     }
 
     public mutating func shift(by days: Int, now: Date, calendar: Calendar = .current) {
+        pickedAt = now
         let today = calendar.startOfDay(for: now)
         let target = calendar.date(byAdding: .day, value: days, to: calendar.startOfDay(for: day)) ?? day
         day = min(target, today)
         followsToday = calendar.isDate(day, inSameDayAs: today)
     }
 
-    /// When an entry logged now belongs: now on today, noon on another day.
+    public func isToday(now: Date, calendar: Calendar = .current) -> Bool { calendar.isDate(day, inSameDayAs: now) }
+
+    /// When an entry logged now belongs: now on today; the same clock time on a picked earlier day.
+    /// Past midnight before the screen rolled over (still following today): the last minute of the day it shows.
     public func logTime(now: Date, calendar: Calendar = .current) -> Date {
-        if calendar.isDate(day, inSameDayAs: now) { return now }
-        return calendar.date(bySettingHour: 12, minute: 0, second: 0, of: day) ?? day
+        if isToday(now: now, calendar: calendar) { return now }
+        let clock = calendar.dateComponents([.hour, .minute, .second], from: now)
+        let (h, m, s) = followsToday ? (23, 59, 0) : (clock.hour ?? 12, clock.minute ?? 0, clock.second ?? 0)
+        return calendar.date(bySettingHour: h, minute: m, second: s, of: day)
+            ?? calendar.date(bySettingHour: 12, minute: 0, second: 0, of: day) ?? day   // a clock time skipped by DST
     }
 }

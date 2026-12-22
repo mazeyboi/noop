@@ -37,12 +37,14 @@ public struct HealthData: Codable, Equatable, Sendable {
     public var amount: String?
     public var status: DoseStatus?
     public var note: String?
-    /// Set when this edit began from a value Soma had corrected, so Soma drops that older correction.
+    /// Calendar day (YYYY-MM-DD, phone time zone) the user meant. Set at save time, only when Soma supports `symptom_day`.
+    public internal(set) var day: String?
+    /// Set at save time when Soma had corrected this entry: this version deliberately replaces the correction.
     public internal(set) var replacesFix: Bool?
 
     enum CodingKeys: String, CodingKey {
-        case type, version, at, kg, text, severity, productID = "product_id", name, kind, slot, amount, status, note,
-             replacesFix = "replaces_fix"
+        case type, version, at, kg, text, severity, productID = "product_id", name, kind, slot, amount, status, note, day
+        case replacesFix = "replaces_fix"
     }
 
     public var valid: Bool {
@@ -91,23 +93,18 @@ struct HealthCorrection: Codable, Equatable, Sendable {
 
     var at: Date? { fix["at"]?.stringValue.flatMap(ExtrasCodec.parseWireDate) }
 
-    func validate() throws {
-        guard healthID(id), !fix.isEmpty else { throw SyncError.invalidResponse }
-        // On a replacement phone the read layer can arrive before the restored originals.
-        for (field, value) in fix {
+    /// Only fields this phone knows, with a sensible value. Soma can start correcting something new without
+    /// stopping the sync of every phone that hasn't heard of it.
+    var usableFix: [String: JSONValue] {
+        guard healthID(id) else { return [:] }
+        return fix.filter { field, value in
             switch (field, value) {
-            case ("at", .string) where at != nil,
-                 ("hidden", .bool), ("conflict", .bool),
-                 ("kg", .number(20...300)),
-                 ("amount", .string), ("note", .string),
-                 ("status", .string("taken")), ("status", .string("skipped")):
-                continue
-            case ("text", .string(let text)) where nonblank(text):
-                continue
-            case ("severity", .number(let n)) where (1...10).contains(n) && n.rounded() == n:
-                continue
-            default:
-                throw SyncError.invalidResponse
+            case ("at", .string(let s)): return ExtrasCodec.parseWireDate(s) != nil
+            case ("hidden", .bool), ("conflict", .bool), ("kg", .number(20...300)), ("amount", .string), ("note", .string),
+                 ("status", .string("taken")), ("status", .string("skipped")): return true
+            case ("text", .string(let text)): return nonblank(text)
+            case ("severity", .number(let n)): return (1...10).contains(n) && n.rounded() == n
+            default: return false
             }
         }
     }
@@ -138,22 +135,46 @@ struct FoodCorrection: Codable, Equatable, Sendable {
     }
 }
 
+/// A record Soma refused, with its one-sentence reason. Missing in the reply (an older Soma) means none.
+struct RejectedRecord: Codable, Equatable, Sendable {
+    let id: String
+    let reason: String
+}
+
 struct HealthReply: Codable, Sendable {
     let products: [HealthProduct]
     let corrections: [HealthCorrection]
+    var webDoses: [WebDose]? = nil
+    /// Optional server capabilities. Missing means none.
+    var features: [String]? = nil
+    var weights: WeightList? = nil
+    var intake: IntakeList? = nil
+    /// Present only when the reply had a usable `expenditure` key (null included).
+    var expenditure: ExpenditureField? = nil
+    /// Missing (an older Soma) means none.
     var foodCorrections: [FoodCorrection] = []
+    /// Present only when the reply had a usable `coach` key (null included).
+    var coach: CoachField? = nil
+    var rejected: [RejectedRecord] = []
 
-    enum CodingKeys: String, CodingKey { case products, corrections, foodCorrections = "food_corrections" }
-
-    init(products: [HealthProduct], corrections: [HealthCorrection], foodCorrections: [FoodCorrection] = []) {
-        self.products = products; self.corrections = corrections; self.foodCorrections = foodCorrections
+    enum CodingKeys: String, CodingKey {
+        case products, corrections, webDoses = "web_doses", features, weights, intake, expenditure, foodCorrections = "food_corrections", coach, rejected
     }
+}
 
+extension HealthReply {
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        products = try c.decode([HealthProduct].self, forKey: .products)
-        corrections = try c.decode([HealthCorrection].self, forKey: .corrections)
-        foodCorrections = try c.decodeIfPresent([FoodCorrection].self, forKey: .foodCorrections) ?? []
+        self.init(products: try c.decode([HealthProduct].self, forKey: .products),
+                  corrections: try c.decode([HealthCorrection].self, forKey: .corrections),
+                  webDoses: try c.decodeIfPresent([WebDose].self, forKey: .webDoses),
+                  features: try c.decodeIfPresent([String].self, forKey: .features),
+                  weights: try? c.decodeIfPresent(WeightList.self, forKey: .weights),
+                  intake: try? c.decodeIfPresent(IntakeList.self, forKey: .intake),
+                  expenditure: c.contains(.expenditure) ? try? c.decode(ExpenditureField.self, forKey: .expenditure) : nil,
+                  foodCorrections: try c.decodeIfPresent([FoodCorrection].self, forKey: .foodCorrections) ?? [],
+                  coach: c.contains(.coach) ? try? c.decode(CoachField.self, forKey: .coach) : nil,
+                  rejected: (try? c.decodeIfPresent([RejectedRecord].self, forKey: .rejected)) ?? [])
     }
 }
 
@@ -167,34 +188,25 @@ public struct DisplayHealthEntry: Identifiable, Sendable {
 
     init?(_ source: HealthEntry, correction: HealthCorrection?, rejectedVersion: Int? = nil) throws {
         self.rejectedVersion = rejectedVersion
-        let fix = correction?.fix ?? [:]
+        let editable: Set<String>
+        switch source.data.type {
+        case .weight: editable = ["kg"]
+        case .dose: editable = ["amount", "status", "note"]
+        case .note: editable = ["text"]
+        case .illness, .migraine: editable = ["text", "severity"]
+        }
+        let fix = (correction?.fix ?? [:]).filter { editable.contains($0.key) || ["hidden", "conflict", "at"].contains($0.key) }
         self.source = source
         corrected = !fix.isEmpty
         var needsReview = rejectedVersion != nil || fix["conflict"] == .bool(true) || (source.deleted && corrected && fix["hidden"] != .bool(true))
         if !needsReview && (source.deleted || fix["hidden"] == .bool(true)) { return nil }
         if corrected {
-            let editable: Set<String>
-            switch source.data.type {
-            case .weight: editable = ["kg"]
-            case .dose: editable = ["amount", "status", "note"]
-            case .note: editable = ["text"]
-            case .illness, .migraine: editable = ["text", "severity"]
-            }
-            guard Set(fix.keys).isSubset(of: editable.union(["hidden", "conflict", "at"])) else {
-                throw SyncError.invalidResponse
-            }
             let fields = try ExtrasCodec.data(source.data).merging(fix) { _, edited in edited }
-            guard let effective = try? ExtrasCodec.decode(HealthData.self, from: fields) else {
-                throw SyncError.invalidResponse
-            }
+            let effective = try? ExtrasCodec.decode(HealthData.self, from: fields)
             // The phone may have edited a skipped dose while the server marked it taken.
             // Keep the rest of the day readable until the user resolves this one entry.
-            if !effective.valid {
-                guard effective.type == .dose, effective.status == .taken, !nonblank(effective.amount)
-                else { throw SyncError.invalidResponse }
-                needsReview = true
-            }
-            value = effective
+            if effective?.valid != true { needsReview = true }
+            value = effective ?? source.data
         } else {
             value = source.data
         }
@@ -226,15 +238,19 @@ public struct DoseRow: Identifiable {
 
 public struct HealthDay: Sendable {
     public let entries: [DisplayHealthEntry]
+    public let webDoses: [WebDose]
     public let products: [HealthProduct]
     public let pending: Int
     public let refreshedAt: Date?
     public let reviewDate: Date?
 
     /// Doses on today's plan, and how many of them have an entry. Extra doses don't count.
-    public var planned: (done: Int, total: Int) {
-        let plan = products.flatMap { p in p.plannedSlots.map { (p.id, $0) } }
-        let done = plan.filter { id, slot in entries.contains { $0.value.productID == id && $0.value.slot == slot } }
+    public func planned(_ kind: ProductKind) -> (done: Int, total: Int) {
+        let plan = products.filter { $0.kind == kind }.flatMap { p in p.plannedSlots.map { (p.id, $0) } }
+        let done = plan.filter { id, slot in
+            if case .web = doseState(productID: id, slot: slot) { return true }
+            return entries.contains { $0.value.productID == id && $0.value.slot == slot }
+        }
         return (done.count, plan.count)
     }
 

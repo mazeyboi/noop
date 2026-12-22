@@ -4,8 +4,8 @@ import Foundation
 /// The one prompt and schema every provider uses.
 public enum EstimatePrompt {
     public static let system = """
-    You estimate the food and drink in a meal photo for a personal calorie log. The person reviews \
-    your estimate before logging it.
+    Identify the food and drink in a meal photo and estimate the edible weight in grams. The person reviews \
+    the result before logging it. The app looks up nutrients in its food table.
 
     The person lives in Denmark. Recognise Danish dishes and products (rugbrød, smørrebrød, frikadeller, \
     leverpostej, remoulade, skyr and so on) and use Danish portion sizes when they fit.
@@ -20,12 +20,12 @@ public enum EstimatePrompt {
     its state, e.g. "rice white cooked", "chicken breast roasted", "potatoes boiled", "butter salted". Use an \
     empty string for mixed dishes and for Danish foods an American table lacks or makes differently, \
     e.g. rugbrød, frikadeller, leverpostej.
-    - Return kcal, protein_g, carbs_g, fat_g and fiber_g for that portion. Convert any per-100 g \
-    label to the portion first. Check that calories and macros agree. Use non-negative numbers.
-    - caffeine_mg and alcohol_g only for items that contain them, otherwise 0.
     - confidence: "low" when portions or ingredients are hard to judge, "high" only for clear, \
     standard items.
     - note: one short line in English naming the main portion or ingredient assumption and uncertainty.
+    - A glass, cup, mug or bottle is a drink even when the liquid is clear, nearly empty or hard to see: \
+    return one item named "Water" with a plausible volume in grams (a glass is about 250) and search "water", \
+    unless it is clearly something else (coffee, milk, juice, beer).
     - If there is no food or drink in the photo, return an empty items list and say what you see in note.
     Answer with the JSON object only.
     """
@@ -44,9 +44,7 @@ public enum EstimatePrompt {
     }
 
     static let itemFields: [(String, String)] = [
-        ("name", "string"), ("grams", "number"), ("kcal", "number"), ("protein_g", "number"),
-        ("carbs_g", "number"), ("fat_g", "number"), ("fiber_g", "number"), ("caffeine_mg", "number"),
-        ("alcohol_g", "number"), ("search", "string"),
+        ("name", "string"), ("grams", "number"), ("search", "string"),
     ]
 
     /// Standard JSON Schema (Anthropic `output_config.format`, OpenAI strict `json_schema`).
@@ -112,6 +110,15 @@ public struct ReplySchema: @unchecked Sendable {
 extension FoodEstimate {
     /// Accept common formatting differences, but never silently drop items or turn missing macros into zero.
     public static func parse(_ text: String) throws -> FoodEstimate {
+        try parse(text, includeLegacyNutrition: true)
+    }
+
+    /// Old replies can still contain nutrition fields. The photo flow reads just identification and weight.
+    static func parseIdentification(_ text: String) throws -> FoodEstimate {
+        try parse(text, includeLegacyNutrition: false)
+    }
+
+    private static func parse(_ text: String, includeLegacyNutrition: Bool) throws -> FoodEstimate {
         guard let start = text.firstIndex(of: "{"), let end = text.lastIndex(of: "}"), start < end,
               let obj = try? JSONSerialization.jsonObject(with: Data(text[start...end].utf8)) as? [String: Any]
         else { throw ProviderError.malformed("no JSON object in the reply") }
@@ -131,13 +138,17 @@ extension FoodEstimate {
                 return 0
             }
             let name = (d["name"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            var item = try Item(name: name, grams: number("grams", "g"), kcal: number("kcal", "calories"),
-                                proteinG: number("protein_g", "proteinG", "protein"),
-                                carbsG: number("carbs_g", "carbsG", "carbs"),
-                                fatG: number("fat_g", "fatG", "fat"),
-                                fiberG: number("fiber_g", "fiberG", "fibre_g", "fiber", required: false),
-                                caffeineMg: number("caffeine_mg", "caffeineMg", "caffeine", required: false),
-                                alcoholG: number("alcohol_g", "alcoholG", "alcohol", required: false))
+            var item = try Item(name: name, grams: number("grams", "g"), kcal: 0)
+            item.identificationOnly = !includeLegacyNutrition
+            if includeLegacyNutrition {
+                item.kcal = try number("kcal", "calories")
+                item.proteinG = try number("protein_g", "proteinG", "protein")
+                item.carbsG = try number("carbs_g", "carbsG", "carbs")
+                item.fatG = try number("fat_g", "fatG", "fat")
+                item.fiberG = try number("fiber_g", "fiberG", "fibre_g", "fiber", required: false)
+                item.caffeineMg = try number("caffeine_mg", "caffeineMg", "caffeine", required: false)
+                item.alcoholG = try number("alcohol_g", "alcoholG", "alcohol", required: false)
+            }
             item.search = (d["search"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
             guard item.entryItem.isValidPortion else { throw ProviderError.malformed("invalid portion") }
             return item

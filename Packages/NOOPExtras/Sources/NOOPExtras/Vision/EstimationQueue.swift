@@ -136,7 +136,7 @@ public final class EstimationQueue: @unchecked Sendable {
                                                                   timeZone: timeZone))
             let items = await FoodMatcher.match(est, store: store, provider: provider)
             let saved = try? store.updateEntry(id: entryId) { f in
-                guard f.needsReview else { return false }
+                guard f == e else { return false }
                 f.aiOriginal = est
                 f.aiProvider = provider.kind.rawValue
                 f.aiModel = provider.model
@@ -148,7 +148,7 @@ public final class EstimationQueue: @unchecked Sendable {
             }
             return saved == nil ? .badRequest("This entry changed. Close it and open it again.") : nil
         } catch {
-            return error as? ProviderError ?? .offline
+            return ProviderError.from(transport: error)
         }
     }
 
@@ -180,17 +180,22 @@ public final class EstimationQueue: @unchecked Sendable {
                 est = try await provider.estimate(req) // one immediate retry
             }
             let items = await FoodMatcher.match(est, store: store, provider: provider)
+            guard !items.isEmpty, items.count == est.items.count,
+                  items.allSatisfy({ $0.checkedTableDraftItem().isValidDraftPortion }) else {
+                record(e.id, .malformed("an item had no usable name or weight"))
+                return .other
+            }
             return (try? store.applyEstimate(est, items: items, to: e.id, provider: provider.kind.rawValue, model: provider.model)) != nil
                 ? .estimated : .other
         } catch let err as ProviderError {
             let wait = err == .offline || err == .timeout || err == .signInAgain
             updateWaiting(e.id) { f in
-                f.error = err.message
+                f.error = err.stored
                 if err.isRetryable || wait {
                     // No signal or an ended sign-in is not the photo's fault.
                     if !wait { f.attempts += 1 }
                     if f.attempts >= Self.maxAttempts {
-                        f.error = "Automatic retries paused. Retry or enter the meal manually."
+                        f.error = err.message + " Automatic retries paused: tap to retry or enter the meal manually." + (err.detail.map { "\n" + $0 } ?? "")
                     }
                 } else {
                     f.status = .failed
@@ -198,8 +203,13 @@ public final class EstimationQueue: @unchecked Sendable {
             }
             return wait ? .stop : .other
         } catch {
+            record(e.id, ProviderError.from(transport: error))   // never silent: the reason stays on the entry
             return .other
         }
+    }
+
+    private func record(_ id: String, _ err: ProviderError) {
+        updateWaiting(id) { $0.error = err.stored; $0.attempts += 1 }
     }
 
     /// "Tap to retry": back to pending with a fresh attempt budget.

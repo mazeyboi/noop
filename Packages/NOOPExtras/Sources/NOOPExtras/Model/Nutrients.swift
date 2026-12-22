@@ -22,6 +22,8 @@ public struct Nutrients: Codable, Equatable, Hashable, Sendable {
 
     public static let zero = Nutrients()
 
+    var amounts: [Double] { [kcal, proteinG, carbsG, fatG, fiberG, sugarG, saltG, caffeineMg, alcoholG] }
+
     public func scaled(by f: Double) -> Nutrients {
         Nutrients(kcal: kcal * f, proteinG: proteinG * f, carbsG: carbsG * f, fatG: fatG * f,
                   fiberG: fiberG * f, sugarG: sugarG * f, saltG: saltG * f,

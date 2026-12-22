@@ -12,6 +12,12 @@ public struct RestoreSnapshot: Codable, Equatable, Sendable {
     public var healthEntries: [HealthEntry]?
     var products: [HealthProduct]?
     var corrections: [HealthCorrection]?
+    var webDoses: [WebDose]?
+    var features: [String]?
+    var weights: WeightList?
+    var intake: IntakeList?
+    var expenditure: ExpenditureField?
+    var coach: CoachField?
 
     public init(foods: [SyncRecord], meals: [SyncRecord], targets: [SyncRecord], entries: [SyncRecord],
                 photos: [Photo] = []) {
@@ -19,7 +25,7 @@ public struct RestoreSnapshot: Codable, Equatable, Sendable {
     }
 
     enum CodingKeys: String, CodingKey { case foods, meals, targets, entries = "food_entries", photos,
-        healthEntries = "health_entries", products, corrections }
+        healthEntries = "health_entries", products, corrections, webDoses = "web_doses", features, weights, intake, expenditure, coach }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -31,6 +37,12 @@ public struct RestoreSnapshot: Codable, Equatable, Sendable {
         healthEntries = try c.decodeIfPresent([HealthEntry].self, forKey: .healthEntries)
         products = try c.decodeIfPresent([HealthProduct].self, forKey: .products)
         corrections = try c.decodeIfPresent([HealthCorrection].self, forKey: .corrections)
+        webDoses = try c.decodeIfPresent([WebDose].self, forKey: .webDoses)
+        features = try c.decodeIfPresent([String].self, forKey: .features)
+        weights = try? c.decodeIfPresent(WeightList.self, forKey: .weights)
+        intake = try? c.decodeIfPresent(IntakeList.self, forKey: .intake)
+        expenditure = c.contains(.expenditure) ? try? c.decode(ExpenditureField.self, forKey: .expenditure) : nil
+        coach = c.contains(.coach) ? try? c.decode(CoachField.self, forKey: .coach) : nil
         if healthEntries != nil || products != nil || corrections != nil {
             guard healthEntries != nil, products != nil, corrections != nil else { throw SyncError.invalidResponse }
         }
@@ -150,6 +162,7 @@ public final class ExtrasStore: @unchecked Sendable {
     public func save(_ entry: FoodEntry) throws {
         try db.write { db in
             var e = entry
+            // Saving or deleting over a Soma correction replaces it: the newest deliberate edit wins.
             let fixed = try Bool.fetchOne(db, sql: "SELECT 1 FROM foodFix WHERE kind = 'food_entries' AND id = ?",
                                           arguments: [e.id]) ?? false
             e.replacesFix = fixed ? true : nil
@@ -158,6 +171,13 @@ public final class ExtrasStore: @unchecked Sendable {
     }
 
     private func saveEntry(_ e: inout FoodEntry, in db: Database) throws {
+        // Items copied from several meals can share a legacy id. Keep the first, re-id later duplicates.
+        var seen = Set<String>()
+        for i in e.items.indices where !seen.insert(e.items[i].id).inserted {
+            e.items[i].id = UUID().uuidString
+            seen.insert(e.items[i].id)
+        }
+        e.checkPhotoDraftItems()
         e.updatedAt = now()
         try upsert(db, table: "entry", id: e.id, json: encode(e), updatedAt: e.updatedAt, deleted: e.deleted,
                    extra: ["at": e.at.timeIntervalSince1970, "status": e.status.rawValue])
@@ -166,14 +186,22 @@ public final class ExtrasStore: @unchecked Sendable {
         }
     }
 
+    private func decodeEntry(_ json: String) throws -> FoodEntry {
+        var entry = try decode(FoodEntry.self, json)
+        entry.checkPhotoDraftItems()
+        return entry
+    }
+
+    private func readEntry(_ db: Database, id: String) throws -> FoodEntry? {
+        try String.fetchOne(db, sql: "SELECT json FROM entry WHERE id = ?", arguments: [id]).map(decodeEntry)
+    }
+
     /// Check the current row and write it in one transaction. A late provider reply must never
     /// overwrite a manual confirmation or revive a deleted photo.
     @discardableResult
     func updateEntry(id: String, _ change: (inout FoodEntry) -> Bool) throws -> FoodEntry? {
         try db.write { db in
-            guard let json = try String.fetchOne(db, sql: "SELECT json FROM entry WHERE id = ? AND NOT deleted",
-                                                 arguments: [id]) else { return nil }
-            var e = try decode(FoodEntry.self, json)
+            guard var e = try readEntry(db, id: id), !e.deleted else { return nil }
             guard change(&e) else { return nil }
             e.replacesFix = nil    // an automatic update (the estimate) is no deliberate edit: a Soma correction stays
             try saveEntry(&e, in: db)
@@ -182,10 +210,7 @@ public final class ExtrasStore: @unchecked Sendable {
     }
 
     public func entry(id: String) throws -> FoodEntry? {
-        try db.read { db in
-            try String.fetchOne(db, sql: "SELECT json FROM entry WHERE id = ?", arguments: [id])
-                .map { try decode(FoodEntry.self, $0) }
-        }
+        try db.read { try readEntry($0, id: id) }
     }
 
     public func deleteEntry(id: String) throws {
@@ -211,7 +236,7 @@ public final class ExtrasStore: @unchecked Sendable {
                 LEFT JOIN foodFix f ON f.kind = 'food_entries' AND f.id = e.id AND NOT e.dirty
                 WHERE NOT e.deleted AND e.at >= ? AND e.at < ? ORDER BY e.at
                 """, arguments: [start.timeIntervalSince1970, end.timeIntervalSince1970]).compactMap { row in
-                var e = try decode(FoodEntry.self, row["json"])
+                var e = try decodeEntry(row["json"])
                 guard let blob: Data = row["fix"] else { return e }
                 let fix = try ExtrasCodec.dbDecoder.decode([String: JSONValue].self, from: blob)
                 if fix["hidden"] == .bool(true) { return nil }
@@ -221,6 +246,7 @@ public final class ExtrasStore: @unchecked Sendable {
                 if let v = fix["carbsG"]?.doubleValue { n.carbsG = v }
                 if let v = fix["fatG"]?.doubleValue { n.fatG = v }
                 e.somaTotals = n
+                e.somaHasKcal = fix["kcal"]?.doubleValue != nil
                 return e
             }
         }
@@ -228,15 +254,23 @@ public final class ExtrasStore: @unchecked Sendable {
 
     public func dayTotals(on day: Date, calendar: Calendar = .current) throws -> DayTotals {
         let all = try entries(on: day, calendar: calendar)
-        let logged = all.filter { $0.status == .logged }
+        let logged = all.filter(\.isCounted)
         return DayTotals(logged: logged.reduce(.zero) { $0 + $1.shownTotals },
                          pendingCount: all.count - logged.count)
+    }
+
+    /// Every meal not counted yet, from any day: waiting to be read, waiting for a check, or failed.
+    public func unloggedEntries() throws -> [FoodEntry] {
+        try db.read { db in
+            try String.fetchAll(db, sql: "SELECT json FROM entry WHERE NOT deleted AND status IN ('pending', 'failed') ORDER BY at DESC")
+                .map(decodeEntry)
+        }
     }
 
     public func pendingEntries() throws -> [FoodEntry] {
         try db.read { db in
             try String.fetchAll(db, sql: "SELECT json FROM entry WHERE NOT deleted AND status = 'pending' ORDER BY at")
-                .map { try decode(FoodEntry.self, $0) }
+                .map(decodeEntry)
                 .filter(\.needsEstimate)
         }
     }
@@ -245,8 +279,8 @@ public final class ExtrasStore: @unchecked Sendable {
     @discardableResult
     public func applyEstimate(_ est: FoodEstimate, items linked: [EntryItem]? = nil, to entryId: String,
                               provider: String, model: String) throws -> FoodEntry? {
-        let items = linked ?? est.items.map(\.entryItem)
-        guard !items.isEmpty, items.allSatisfy(\.isValidPortion) else { return nil }
+        let items = (linked ?? est.items.map(\.entryItem)).map { $0.checkedTableDraftItem() }
+        guard !items.isEmpty, items.count == est.items.count, items.allSatisfy(\.isValidDraftPortion) else { return nil }
         return try updateEntry(id: entryId) { e in
             guard e.aiOriginal == nil, e.needsEstimate || e.edited else { return false }
             e.aiOriginal = est
@@ -256,32 +290,40 @@ public final class ExtrasStore: @unchecked Sendable {
                 e.items = items
                 e.confidence = est.confidence
                 e.note = est.note.isEmpty ? nil : est.note
+            } else if e.status == .pending {
+                e.manualPhotoDraft = true
             }
             e.error = nil
             return true
         }
     }
 
-    /// Confirm exactly the items shown, including an unchanged estimate or a manual fallback.
-    public func confirmPhoto(_ draft: FoodEntry) throws -> Bool {
-        guard !draft.deleted, !draft.items.isEmpty, draft.items.allSatisfy(\.isValidPortion),
-              let current = try entry(id: draft.id), current.method == .photo_ai, current.status != .logged
-        else { return false }
-        // A matched table food joins the person's own list, so the same meal gets the same numbers next time.
-        for id in Set(draft.items.compactMap(\.foodId)) where try food(id: id) == nil {
-            if let matched = GenericFoods.shared.food(id: id) { try save(matched) }
-        }
-        let saved = try updateEntry(id: draft.id) { e in
-            guard e.method == .photo_ai, e.status != .logged else { return false }
+    /// Confirm exactly the items shown, including a deliberate manual entry before any AI draft arrived.
+    public func confirmPhoto(_ draft: FoodEntry, replacing original: FoodEntry? = nil) throws -> Bool {
+        guard !draft.deleted, !draft.items.isEmpty, draft.items.allSatisfy(\.isValidPortion) else { return false }
+        return try db.write { db in
+            guard var e = try readEntry(db, id: draft.id), !e.deleted, e.method == .photo_ai, e.status != .logged,
+                  original.map({ $0 == e }) ?? (e.aiOriginal == draft.aiOriginal),
+                  !e.needsReview || e.manualPhotoDraft == true || draft.canConfirmTableDraft else { return false }
+
+            // Confirming a match also remembers the table food for use in subsequent reviews.
+            for var food in draft.items.compactMap(\.verifiedTableFood) {
+                guard try Bool.fetchOne(db, sql: "SELECT 1 FROM food WHERE id = ?", arguments: [food.id]) == nil else {
+                    continue
+                }
+                food.updatedAt = now()
+                try upsert(db, table: "food", id: food.id, json: encode(food), updatedAt: food.updatedAt, deleted: false,
+                           extra: ["favourite": food.favourite])
+            }
             e.edited = e.edited || e.items != draft.items
             e.items = draft.items
             e.meal = draft.meal
             e.at = draft.at
             e.status = .logged
             e.error = nil
+            try saveEntry(&e, in: db)
             return true
         }
-        return saved != nil
     }
 
     // MARK: saved meals
@@ -339,6 +381,34 @@ public final class ExtrasStore: @unchecked Sendable {
 
     // MARK: sync bookkeeping
 
+    private struct PhotoReviewPayload: Codable {
+        let estimate: FoodEstimate
+        let draftItems: [EntryItem]?
+    }
+
+    private func foodWireData(_ entry: FoodEntry) throws -> [String: JSONValue] {
+        var wireEntry = entry
+        var review: PhotoReviewPayload?
+        if let estimate = entry.aiOriginal {
+            if entry.needsReview && entry.items.contains(where: \.needsFoodMatch) {
+                // Older clients can retry the saved photo. Giving them only the matched
+                // rows would let them approve an incomplete draft.
+                review = PhotoReviewPayload(estimate: estimate, draftItems: entry.items)
+                wireEntry.items = []
+                wireEntry.aiOriginal = nil
+            } else if estimate.items.contains(where: \.identificationOnly) {
+                review = PhotoReviewPayload(estimate: estimate, draftItems: nil)
+                // Keep the older representation of AI provenance without any fabricated nutrients.
+                wireEntry.aiOriginal?.items = []
+            }
+        }
+        var data = try ExtrasCodec.data(wireEntry)
+        if let review { data["photo_review"] = try .object(ExtrasCodec.data(review)) }
+        data["photo_id"] = entry.photoId.map(JSONValue.string) ?? .null
+        if entry.status == .logged { data["totals"] = try .object(ExtrasCodec.data(entry.totals)) }
+        return data
+    }
+
     /// Records changed since they were last accepted by the server.
     public func dirty(kind: SyncKind) throws -> [SyncRecord] {
         guard let table = Self.table(kind) else { return [] }
@@ -354,12 +424,7 @@ public final class ExtrasStore: @unchecked Sendable {
             case .foods: data = try ExtrasCodec.data(decode(Food.self, json))
             case .meals: data = try ExtrasCodec.data(decode(SavedMeal.self, json))
             case .targets: data = try ExtrasCodec.data(decode(Targets.self, json))
-            default:
-                let e = try decode(FoodEntry.self, json)
-                data = try ExtrasCodec.data(e)
-                data["photo_id"] = e.photoId.map(JSONValue.string) ?? .null
-                // Keep drafts restorable without mixing AI macros into a server-side calorie correction.
-                data["totals"] = try .object(ExtrasCodec.data(e.status == .logged ? e.totals : .zero))
+            default: data = try foodWireData(decodeEntry(json))
             }
             return SyncRecord(id: id, updatedAt: updatedAt, deleted: deleted, data: data)
         }
@@ -444,32 +509,43 @@ public final class ExtrasStore: @unchecked Sendable {
             """) != nil
     }
 
-    /// Rebuilds the owned tables from a server snapshot (new or reset phone). Restored rows are clean.
+    /// Adds what a server snapshot has and this phone lacks (new or reset phone). Restored rows are clean.
+    /// Insert-only: a row that already exists here, synced or not, is left alone, and nothing is deleted.
     public func replaceAll(fromRestore snap: RestoreSnapshot, force: Bool = true) throws {
         try db.write { db in
-            // A save can race the network request. Check again inside the replacement transaction.
+            // A save can race the network request. Check again inside the transaction.
             if !force, try hasDirtyRows(db) { throw SyncError.localChanges }
             try restoreHealth(db, snap)
-            for t in ["food", "entry", "savedMeal", "targets"] { try db.execute(sql: "DELETE FROM \(t)") }
-            for r in snap.foods {
+            func missing(_ table: String, _ id: String) throws -> Bool {
+                try Int.fetchOne(db, sql: "SELECT 1 FROM \(table) WHERE id = ?", arguments: [id]) == nil
+            }
+            for r in snap.foods where try missing("food", r.id) {
                 var f = try ExtrasCodec.decode(Food.self, from: r.data)
                 f.id = r.id; f.updatedAt = r.updatedAt
                 try upsert(db, table: "food", id: f.id, json: encode(f), updatedAt: r.updatedAt, deleted: false,
                            dirty: false, extra: ["barcode": f.barcode, "favourite": f.favourite, "lastUsedAt": nil])
             }
-            for r in snap.meals {
+            for r in snap.meals where try missing("savedMeal", r.id) {
                 var m = try ExtrasCodec.decode(SavedMeal.self, from: r.data)
                 m.id = r.id; m.updatedAt = r.updatedAt
                 try upsert(db, table: "savedMeal", id: m.id, json: encode(m), updatedAt: r.updatedAt, deleted: false, dirty: false)
             }
-            for r in snap.targets {
+            for r in snap.targets where try missing("targets", "default") {
                 var t = try ExtrasCodec.decode(Targets.self, from: r.data)
                 t.updatedAt = r.updatedAt
                 try upsert(db, table: "targets", id: "default", json: encode(t), updatedAt: r.updatedAt, deleted: false, dirty: false)
             }
-            for r in snap.entries {
+            for r in snap.entries where try missing("entry", r.id) {
                 var e = try ExtrasCodec.decode(FoodEntry.self, from: r.data)
                 e.id = r.id; e.updatedAt = r.updatedAt
+                if case .object(let payload) = r.data["photo_review"], e.method == .photo_ai {
+                    let review = try ExtrasCodec.decode(PhotoReviewPayload.self, from: payload)
+                    e.aiOriginal = review.estimate
+                    if e.status == .pending, let items = review.draftItems {
+                        e.items = items
+                    }
+                }
+                e.checkPhotoDraftItems()
                 try upsert(db, table: "entry", id: e.id, json: encode(e), updatedAt: r.updatedAt, deleted: false,
                            dirty: false, extra: ["at": e.at.timeIntervalSince1970, "status": e.status.rawValue])
             }

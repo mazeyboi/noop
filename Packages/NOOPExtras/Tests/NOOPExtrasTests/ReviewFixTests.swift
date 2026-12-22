@@ -28,12 +28,12 @@ final class ReviewFixTests: XCTestCase {
         XCTAssertEqual(sel.logTime(now: at(21, 7, 15), calendar: cal), at(21, 7, 15))
     }
 
-    func test_day_selection_keeps_a_picked_day_and_logs_at_noon() {
+    func test_day_selection_keeps_a_picked_day_and_logs_at_the_same_clock_time() {
         var sel = DaySelection(now: at(21, 9), calendar: cal)
         sel.shift(by: -1, now: at(21, 9), calendar: cal)
-        sel.refresh(now: at(21, 10), calendar: cal)
+        sel.refresh(now: at(21, 9, 20), calendar: cal)
         XCTAssertTrue(cal.isDate(sel.day, inSameDayAs: at(20, 12)))
-        XCTAssertEqual(sel.logTime(now: at(21, 10), calendar: cal), at(20, 12))
+        XCTAssertEqual(sel.logTime(now: at(21, 10, 25), calendar: cal), at(20, 10, 25))
         sel.shift(by: 1, now: at(21, 10), calendar: cal)
         XCTAssertTrue(sel.followsToday)
         sel.refresh(now: at(22, 8), calendar: cal)
@@ -44,6 +44,40 @@ final class ReviewFixTests: XCTestCase {
         var sel = DaySelection(now: at(21, 9), calendar: cal)
         sel.shift(by: 1, now: at(21, 9), calendar: cal)
         XCTAssertTrue(cal.isDate(sel.day, inSameDayAs: at(21, 9)))
+    }
+
+    // Typing across midnight: what is saved before the screen rolls over keeps the day the screen shows.
+    func test_entry_saved_after_midnight_keeps_the_shown_day_until_the_screen_rolls() {
+        var sel = DaySelection(now: at(20, 23, 50), calendar: cal)
+        XCTAssertEqual(sel.logTime(now: at(21, 0, 5), calendar: cal), at(20, 23, 59))
+        XCTAssertFalse(sel.isToday(now: at(21, 0, 5), calendar: cal))   // the switcher says "Yesterday", not "Today"
+        sel.refresh(now: at(21, 0, 6), calendar: cal)
+        XCTAssertTrue(sel.isToday(now: at(21, 0, 6), calendar: cal))
+        XCTAssertEqual(sel.logTime(now: at(21, 0, 7), calendar: cal), at(21, 0, 7))
+    }
+
+    func test_a_picked_day_logs_never_later_than_now_and_never_after_today() {
+        var sel = DaySelection(now: at(21, 9), calendar: cal)
+        sel.shift(by: -3, now: at(21, 9), calendar: cal)
+        XCTAssertEqual(sel.logTime(now: at(21, 9, 30), calendar: cal), at(18, 9, 30))
+        XCTAssertFalse(sel.isToday(now: at(21, 9), calendar: cal))
+        sel.shift(by: 99, now: at(21, 9), calendar: cal)
+        XCTAssertTrue(sel.isToday(now: at(21, 9), calendar: cal))
+        XCTAssertTrue(sel.followsToday)
+    }
+
+    // A picked day is not a trap: back in the app half an hour later (or the next morning) it shows today again.
+    func test_a_picked_day_returns_to_today_after_half_an_hour_away() {
+        var sel = DaySelection(now: at(21, 9), calendar: cal)
+        sel.shift(by: -1, now: at(21, 9), calendar: cal)
+        sel.refresh(now: at(21, 9, 29), calendar: cal)
+        XCTAssertFalse(sel.isToday(now: at(21, 9, 29), calendar: cal))
+        sel.shift(by: -1, now: at(21, 9, 29), calendar: cal)      // each pick starts the half hour again
+        sel.refresh(now: at(21, 9, 50), calendar: cal)
+        XCTAssertTrue(cal.isDate(sel.day, inSameDayAs: at(19, 12)))
+        sel.refresh(now: at(22, 7), calendar: cal)
+        XCTAssertTrue(sel.isToday(now: at(22, 7), calendar: cal))
+        XCTAssertTrue(sel.followsToday)
     }
 
     // I4: items need stable identity for editing lists (and old JSON without ids still decodes)

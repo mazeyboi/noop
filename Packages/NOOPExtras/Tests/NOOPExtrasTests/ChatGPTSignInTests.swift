@@ -216,6 +216,13 @@ final class ChatGPTSignInTests: XCTestCase {
         XCTAssertEqual(ChatGPTSignIn.modelSlugs(fromModelsResponse: data), ["gpt-a", "gpt-b"])
     }
 
+    func testAutoPicksTheNewestMiniThenNanoThenTheNewestGeneral() {
+        XCTAssertEqual(ChatGPTSignIn.cheapestChatModel(in: ["gpt-6.2", "gpt-5.4-mini", "gpt-6-mini", "gpt-6-nano", "gpt-6.2-pro"]), "gpt-6-mini")
+        XCTAssertEqual(ChatGPTSignIn.cheapestChatModel(in: ["gpt-6.2", "gpt-6-nano", "gpt-5.1-codex-mini"]), "gpt-6-nano")
+        XCTAssertEqual(ChatGPTSignIn.cheapestChatModel(in: ["gpt-5", "gpt-6.2"]), "gpt-6.2")
+        XCTAssertNil(ChatGPTSignIn.cheapestChatModel(in: []))
+    }
+
     func testTheNewestGeneralModelIsRecommended() {
         XCTAssertEqual(ChatGPTSignIn.recommendedChatModel(in: ["gpt-5.1-codex", "gpt-5", "gpt-5.2", "gpt-5.2-pro", "gpt-5.3-mini",
                                                                "gpt-oss-120b"]), "gpt-5.2")

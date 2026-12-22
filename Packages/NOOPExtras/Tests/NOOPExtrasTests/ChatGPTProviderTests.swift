@@ -19,7 +19,7 @@ final class ChatGPTProviderTests: XCTestCase {
     func sse(_ events: [[String: Any]]) -> Data {
         Data(events.map { "event: x\ndata: \(String(decoding: json($0), as: UTF8.self))\n\n" }.joined().utf8)
     }
-    let mealJSON = #"{"items":[{"name":"Ris","search":"rice","grams":100,"kcal":130,"protein_g":3,"carbs_g":28,"fat_g":0,"fiber_g":0,"caffeine_mg":0,"alcohol_g":0}],"confidence":"high","note":""}"#
+    let mealJSON = #"{"items":[{"name":"Ris","search":"rice cooked","grams":100}],"confidence":"high","note":""}"#
     var answer: Data {
         let half = mealJSON.index(mealJSON.startIndex, offsetBy: 40)
         return sse([["type": "response.output_text.delta", "delta": String(mealJSON[..<half])],
@@ -37,18 +37,33 @@ final class ChatGPTProviderTests: XCTestCase {
         let t = FakeTransport([.http(200, json(models)), .http(200, answer)])
         let est = try await provider(t).estimate(sampleRequest())
         XCTAssertEqual(est.items.map(\.name), ["Ris"])
+        XCTAssertEqual(est.items.map(\.grams), [100])
+        XCTAssertEqual(est.items.map(\.search), ["rice cooked"])
+        XCTAssertFalse(String(decoding: try JSONEncoder().encode(est), as: UTF8.self).contains("kcal"))
         XCTAssertEqual(t.requests[1].url?.absoluteString, "https://api.openai.com/v1/responses")
         XCTAssertEqual(t.requests[1].value(forHTTPHeaderField: "Authorization"), "Bearer at-1")
         let body = t.body(1)
-        XCTAssertEqual(body["model"] as? String, "gpt-6.2")
+        XCTAssertEqual(body["model"] as? String, "gpt-6-mini")
         XCTAssertEqual(body["store"] as? Bool, false)
         XCTAssertEqual(body["stream"] as? Bool, true)
         XCTAssertEqual(body["instructions"] as? String, EstimatePrompt.system)
         XCTAssertEqual(body.path("text", "format", "type") as? String, "json_schema")
+        XCTAssertNil(body.path("text", "format", "schema", "properties", "items", "items", "properties", "kcal"))
         XCTAssertEqual(body.path("input", 0, "role") as? String, "user")
         XCTAssertEqual(body.path("input", 0, "content", 1, "image_url") as? String,
                        "data:image/jpeg;base64,\(sampleJPEG.base64EncodedString())")
         for banned in ["temperature", "max_output_tokens", "metadata", "user"] { XCTAssertNil(body[banned], banned) }
+    }
+
+    func test_a_chosen_model_is_used_and_the_list_is_offered() async throws {
+        signedIn()
+        let t = FakeTransport([.http(200, json(models)), .http(200, answer)])
+        let auth = ChatGPTAuth(secrets: secrets, transport: t)
+        let listed = try await auth.availableModels()
+        XCTAssertEqual(listed, ["gpt-6-mini", "gpt-6.2"])
+        let p = ChatGPTProvider(auth: auth, model: "gpt-6.2", transport: t)
+        _ = try await p.estimate(sampleRequest())
+        XCTAssertEqual(t.body(1)["model"] as? String, "gpt-6.2")
     }
 
     func test_model_list_is_asked_for_once() async throws {

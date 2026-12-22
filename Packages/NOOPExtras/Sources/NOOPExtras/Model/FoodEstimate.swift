@@ -14,6 +14,7 @@ public struct FoodEstimate: Codable, Equatable, Sendable {
         public var fiberG: Double
         public var caffeineMg: Double
         public var alcoholG: Double
+        var identificationOnly = false
         /// English search words for the food table; used once to find the food, never stored or synced.
         public var search: String?
 
@@ -27,6 +28,33 @@ public struct FoodEstimate: Codable, Equatable, Sendable {
             self.name = name; self.grams = grams; self.kcal = kcal; self.proteinG = proteinG
             self.carbsG = carbsG; self.fatG = fatG; self.fiberG = fiberG
             self.caffeineMg = caffeineMg; self.alcoholG = alcoholG; self.search = search
+        }
+
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            let kcal = try c.decodeIfPresent(Double.self, forKey: .kcal)
+            try self.init(name: c.decode(String.self, forKey: .name), grams: c.decode(Double.self, forKey: .grams),
+                          kcal: kcal ?? 0, proteinG: c.decodeIfPresent(Double.self, forKey: .proteinG) ?? 0,
+                          carbsG: c.decodeIfPresent(Double.self, forKey: .carbsG) ?? 0,
+                          fatG: c.decodeIfPresent(Double.self, forKey: .fatG) ?? 0,
+                          fiberG: c.decodeIfPresent(Double.self, forKey: .fiberG) ?? 0,
+                          caffeineMg: c.decodeIfPresent(Double.self, forKey: .caffeineMg) ?? 0,
+                          alcoholG: c.decodeIfPresent(Double.self, forKey: .alcoholG) ?? 0)
+            identificationOnly = kcal == nil
+        }
+
+        public func encode(to encoder: Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(name, forKey: .name)
+            try c.encode(grams, forKey: .grams)
+            guard !identificationOnly else { return }
+            try c.encode(kcal, forKey: .kcal)
+            try c.encode(proteinG, forKey: .proteinG)
+            try c.encode(carbsG, forKey: .carbsG)
+            try c.encode(fatG, forKey: .fatG)
+            try c.encode(fiberG, forKey: .fiberG)
+            try c.encode(caffeineMg, forKey: .caffeineMg)
+            try c.encode(alcoholG, forKey: .alcoholG)
         }
 
         public var nutrients: Nutrients {

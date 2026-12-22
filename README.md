@@ -8,12 +8,11 @@ It is not a product and is not distributed. Personal, non-commercial use only.
 - **NOOP** reads the strap over Bluetooth and keeps everything on the phone.
 - This build adds a small set of extras in `Packages/NOOPExtras` and sends the data home to **Soma**,
   my own archive on a home server.
-- Food and medicine logging is moving out of this app into **Ingesta**, a separate iPhone app.
+- The app opens on its own log: food, weight, medicine, supplements, symptoms and notes. The rest of NOOP is one tap away.
 
 | App | What it does | Repo |
 |---|---|---|
-| NOOP (this repo) | Strap data on the phone | `noop-soma-lab` |
-| Ingesta | Logging: food, medicine, migraine | `phone-log` |
+| NOOP (this repo) | Strap data and logging on the phone | `noop-soma-lab` |
 | Soma | Website: everything in one place, corrections, long-term view | `soma` |
 
 ## What differs from upstream NOOP

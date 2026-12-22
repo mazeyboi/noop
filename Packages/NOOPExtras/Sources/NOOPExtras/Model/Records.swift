@@ -68,39 +68,77 @@ public struct Food: Codable, Equatable, Identifiable, Sendable {
 }
 
 public struct EntryItem: Codable, Equatable, Hashable, Identifiable, Sendable {
-    /// Stable identity for editing lists (older stored items without one get a fresh id on decode).
+    /// Stable identity for editing a meal's list, including items stored before IDs were added.
     public var id: String
     public var name: String
     public var grams: Double?
     public var nutrients: Nutrients
     public var foodId: String?
+    private var unmatched: Bool?
+    public var needsFoodMatch: Bool { unmatched == true }
+    public var hasTableNutrition: Bool { verifiedTableFood != nil }
 
     public init(id: String = UUID().uuidString, name: String, grams: Double?, nutrients: Nutrients, foodId: String? = nil) {
         self.id = id; self.name = name; self.grams = grams; self.nutrients = nutrients; self.foodId = foodId
     }
 
-    private enum CodingKeys: String, CodingKey { case id, name, grams, nutrients, foodId }
+    private enum CodingKeys: String, CodingKey { case id, name, grams, nutrients, foodId, unmatched }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        id = try c.decodeIfPresent(String.self, forKey: .id) ?? UUID().uuidString
+        id = try c.decodeIfPresent(String.self, forKey: .id) ?? "legacy-item-\(decoder.codingPath.last?.intValue ?? 0)"
         name = try c.decode(String.self, forKey: .name)
         grams = try c.decodeIfPresent(Double.self, forKey: .grams)
-        nutrients = try c.decode(Nutrients.self, forKey: .nutrients)
         foodId = try c.decodeIfPresent(String.self, forKey: .foodId)
+        unmatched = try c.decodeIfPresent(Bool.self, forKey: .unmatched)
+        nutrients = unmatched == true ? .zero : try c.decode(Nutrients.self, forKey: .nutrients)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(id, forKey: .id)
+        try c.encode(name, forKey: .name)
+        try c.encodeIfPresent(grams, forKey: .grams)
+        try c.encodeIfPresent(foodId, forKey: .foodId)
+        if needsFoodMatch {
+            try c.encode(true, forKey: .unmatched)
+        } else {
+            try c.encode(nutrients, forKey: .nutrients)
+        }
     }
 
     /// Broad input limits for a single portion, including zero-calorie drinks.
     public var isValidPortion: Bool {
         let n = nutrients
-        guard !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-              [n.kcal, n.proteinG, n.carbsG, n.fatG, n.fiberG, n.sugarG, n.saltG, n.caffeineMg, n.alcoholG]
-                .allSatisfy({ (0...100_000).contains($0) }) else { return false }
+        guard !needsFoodMatch, nonblank(name), n.amounts.allSatisfy({ (0...100_000).contains($0) }) else { return false }
         guard let grams else { return n != .zero }
         // Allow a little rounding on item weights and independently rounded macros.
         return grams > 0 && grams <= 10_000 && n.kcal <= 10 * grams + 2
             && n.proteinG + n.carbsG + n.fatG + n.alcoholG <= grams + 2
             && n.fiberG <= grams + 2
+    }
+
+    var isValidDraftPortion: Bool {
+        needsFoodMatch ? nonblank(name) && grams.map { $0 > 0 && $0 <= 10_000 } == true : isValidPortion
+    }
+
+    var verifiedTableFood: Food? {
+        guard isValidPortion, let grams, let foodId, let food = GenericFoods.shared.food(id: foodId),
+              zip(nutrients.amounts, food.per100.per100(toGrams: grams).amounts)
+                .allSatisfy({ abs($0 - $1) < 0.000_001 }) else { return nil }
+        return food
+    }
+
+    func requiringFoodMatch() -> EntryItem {
+        var result = self
+        result.foodId = nil
+        result.nutrients = .zero
+        result.unmatched = true
+        return result
+    }
+
+    func checkedTableDraftItem() -> EntryItem {
+        verifiedTableFood == nil ? requiringFoodMatch() : self
     }
 
     /// The wearer selects the matching product. Never infer a brand from an image.
@@ -118,10 +156,12 @@ public struct EntryItem: Codable, Equatable, Hashable, Identifiable, Sendable {
         var result = self
         result.grams = newWeight
         result.nutrients = nutrients.scaled(by: newWeight / grams)
-        return result.isValidPortion ? result : nil
+        return result.isValidDraftPortion ? result : nil
     }
 
-    public static func total(_ items: [EntryItem]) -> Nutrients { items.reduce(.zero) { $0 + $1.nutrients } }
+    public static func total(_ items: [EntryItem]) -> Nutrients {
+        items.reduce(.zero) { $1.needsFoodMatch ? $0 : $0 + $1.nutrients }
+    }
 }
 
 public struct FoodEntry: Codable, Equatable, Identifiable, Sendable {
@@ -145,19 +185,33 @@ public struct FoodEntry: Codable, Equatable, Identifiable, Sendable {
     public var attempts: Int
     public var updatedAt: Date
     public var deleted: Bool
+    // Set only when an estimate arrives after the user entered a manual draft.
+    var manualPhotoDraft: Bool? = nil
     /// Display only, never stored or sent: the totals after a Soma correction.
     public internal(set) var somaTotals: Nutrients? = nil
-    /// Set by the store when this save or delete replaces a Soma correction Oliver saw. Sent, omitted when nil.
+    /// Display only: Soma has kcal for this meal, so it counts like a logged one.
+    public internal(set) var somaHasKcal = false
+    public var isCounted: Bool { status == .logged || somaHasKcal }
+    /// Set by the store when this save or delete replaces a Soma correction the user saw. Sent, omitted when nil.
     public internal(set) var replacesFix: Bool? = nil
 
     enum CodingKeys: String, CodingKey {
         case id, at, meal, method, status, items, photoId, hint, aiOriginal, aiProvider, aiModel, confidence, note,
-             edited, error, attempts, updatedAt, deleted, replacesFix = "replaces_fix"
+             edited, error, attempts, updatedAt, deleted, manualPhotoDraft, replacesFix = "replaces_fix"
     }
 
     /// Keep the existing wire status for both offline photos and reviewable drafts.
     public var needsReview: Bool { !deleted && status == .pending && aiOriginal != nil }
     var needsEstimate: Bool { !deleted && status == .pending && aiOriginal == nil }
+
+    public var canConfirmTableDraft: Bool {
+        !deleted && status != .logged && !items.isEmpty && items.allSatisfy(\.hasTableNutrition)
+    }
+
+    mutating func checkPhotoDraftItems() {
+        guard needsReview, method == .photo_ai, manualPhotoDraft != true else { return }
+        items = items.map { $0.checkedTableDraftItem() }
+    }
 
     /// Always the sum of the items, including draft amounts shown in the editor.
     public var totals: Nutrients { EntryItem.total(items) }
@@ -207,4 +261,19 @@ public struct Targets: Codable, Equatable, Sendable {
         self.fiberG = fiberG; self.caffeineMaxMg = caffeineMaxMg; self.alcoholMaxG = alcoholMaxG
         self.updatedAt = updatedAt
     }
+}
+
+extension FoodEntry {
+    /// `error` holds the plain words, then the raw reason on a second line (`ProviderError.stored`).
+    public var errorText: String? {
+        error.map { String($0.split(separator: "\n", maxSplits: 1, omittingEmptySubsequences: false)[0]) }
+    }
+
+    public var errorDetail: String? {
+        guard let parts = error?.split(separator: "\n", maxSplits: 1), parts.count == 2 else { return nil }
+        return String(parts[1])
+    }
+
+    /// The reason asks for a new ChatGPT sign-in, so the alert offers the button.
+    public var errorNeedsSignIn: Bool { error?.contains("Sign in again") == true }
 }

@@ -1,7 +1,7 @@
 #if os(iOS)
 import SwiftUI
 import StrandDesign
-import NOOPExtrasUI // fork: food log (EXTRAS_PATCHES.md)
+import NOOPExtrasUI // fork: the log (EXTRAS_PATCHES.md)
 import UserNotifications
 
 /// iOS entry point. Unlike the macOS app (which adds a `MenuBarExtra` scene), iOS uses a single
@@ -81,6 +81,7 @@ struct StrandiOSApp: App {
         // is open, so a user testing the wind-down reminder with NOOP foregrounded sees nothing. Register
         // before the first scene so any early-fired notification is presented.
         UNUserNotificationCenter.current().delegate = NotificationPresenter.shared
+        ExtrasApp.shared.start() // fork: dose reminders; passes the rest on to NotificationPresenter (EXTRAS_PATCHES.md)
         // K5: tapping a scheduled morning-brief notification routes to Coach via the shared NavRouter.
         let router = NavRouter()
         _router = StateObject(wrappedValue: router)
@@ -348,7 +349,7 @@ struct StrandiOSApp: App {
         // safe no-op until the user opts in.
         .onChange(of: scenePhase, initial: true) { _, phase in
             if phase == .active {
-                ExtrasApp.shared.appBecameActive() // fork: food log estimate + LAN sync (EXTRAS_PATCHES.md)
+                ExtrasApp.shared.appBecameActive() // fork: meal photos + LAN sync (EXTRAS_PATCHES.md)
                 CoachBriefScheduler.activateIfEnabled { await model.coach.generateBrief() }
                 model.drainPendingIntents(router: router)
                 // iOS starts a Lift Log banner only for an app on screen, so a banner lost while NOOP was in
@@ -484,7 +485,7 @@ private struct iOSRootView: View {
 
     private var shell: some View {
         ZStack {
-            RootTabView(homeScreenQuickActionsEnabled:
+            HomeRoot(homeScreenQuickActionsEnabled: // fork: our screens first, RootTabView behind them (EXTRAS_PATCHES.md)
                 demoBypass || (onboarded && acceptedTerms == Terms.currentVersion
                     && automaticLaunchSheetResolved))
             if !onboarded && !demoBypass {

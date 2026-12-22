@@ -282,6 +282,51 @@ final class SyncEngineTests: XCTestCase {
         XCTAssertEqual(try store.dirty(kind: .food_entries).count, 1)
     }
 
+    /// A Soma snapshot holding `n` made-up meals, as the server would send it.
+    func snapshot(entries n: Int) throws -> Data {
+        let source = try ExtrasStore(db: ExtrasDatabase.inMemory(), now: { [unowned self] in self.clock })
+        for i in 0..<n { try source.save(FoodEntry.new(id: "soma-\(i)", at: clock, meal: .lunch, method: .quick_add,
+                                                       items: [EntryItem(name: "x", grams: nil, nutrients: Nutrients(kcal: Double(i + 1)))])) }
+        let records = try source.dirty(kind: .food_entries)
+        let rows = try records.map { try JSONSerialization.jsonObject(with: ExtrasCodec.wireEncoder.encode($0)) }
+        return try JSONSerialization.data(withJSONObject: ["foods": [], "meals": [], "targets": [], "food_entries": rows, "photos": []])
+    }
+
+    func test_restore_keeps_a_local_only_row_and_changes_nothing_the_second_time() async throws {
+        let mine = entry(111)
+        try store.save(mine)
+        try store.markSynced(kind: .food_entries, records: store.dirty(kind: .food_entries))   // synced once, Soma lost it
+        server.snapshot = try snapshot(entries: 20)
+        let n = try await engine().restore(force: false)
+        XCTAssertEqual(n, 20)
+        XCTAssertEqual(try store.entries(on: clock).count, 21)
+        XCTAssertEqual(try store.entry(id: mine.id)?.totals.kcal, 111)
+        XCTAssertTrue(try store.dirty(kind: .food_entries).isEmpty)
+        let before = try store.entries(on: clock)
+        _ = try await engine().restore(force: false)
+        XCTAssertEqual(try store.entries(on: clock), before)
+    }
+
+    func test_restore_into_an_empty_phone_gives_exactly_the_20_from_soma() async throws {
+        server.snapshot = try snapshot(entries: 20)
+        _ = try await engine().restore(force: false)
+        XCTAssertEqual(try store.entries(on: clock).count, 20)
+    }
+
+    func test_forced_restore_never_drops_unsynced_work_and_never_overwrites_a_local_edit() async throws {
+        let mine = entry(111)
+        try store.save(mine)                                  // not synced yet
+        server.snapshot = try snapshot(entries: 5)
+        _ = try await engine().restore(force: true)
+        XCTAssertEqual(try store.entries(on: clock).count, 6)
+        var local = try XCTUnwrap(store.entry(id: "soma-3"))
+        local.items[0].nutrients.kcal = 999
+        try store.save(local)
+        _ = try await engine().restore(force: true)
+        XCTAssertEqual(try store.entry(id: "soma-3")?.totals.kcal, 999)
+        XCTAssertTrue(try store.dirty(kind: .food_entries).contains { $0.id == "soma-3" })
+    }
+
     func test_whoami() async throws {
         let name = try await engine().api!.whoami()
         XCTAssertEqual(name, "iphone")

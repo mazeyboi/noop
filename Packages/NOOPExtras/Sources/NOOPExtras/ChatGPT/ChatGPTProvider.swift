@@ -6,7 +6,7 @@ import FoundationNetworking
 /// Meal photos on the person's own ChatGPT plan, through OpenAI's public Responses API.
 /// Plan use requires `store: false` and `stream: true`, and refuses limits such as `max_output_tokens`.
 public struct ChatGPTProvider: FoodVisionProvider {
-    /// Follows the newest model the plan offers.
+    /// Picks the cheapest capable model the plan offers (see `cheapestChatModel`).
     public static let autoModel = "auto"
 
     public let kind = ProviderKind.chatgpt
@@ -55,10 +55,24 @@ public struct ChatGPTProvider: FoodVisionProvider {
                 if let code = error["code"] as? String, let plan = ChatGPTSignIn.PlanRefusal(rawValue: code) {
                     throw ProviderError.from(plan)
                 }
-                throw ProviderError.server(500)
+                throw streamFailure(error)
+            case "response.incomplete":
+                let why = ((e["response"] as? [String: Any])?["incomplete_details"] as? [String: Any])?["reason"] as? String
+                if why == "content_filter" { throw ProviderError.refused("ChatGPT's content filter blocked this photo.") }
+                throw ProviderError.malformed("incomplete: \(why ?? "no reason")")
             default: break
             }
         }
         throw ProviderError.malformed("the reply was cut off")
     }
+}
+
+/// A failure that arrived inside the stream: transient codes retry, anything else shows ChatGPT's own words.
+private func streamFailure(_ error: [String: Any]) -> ProviderError {
+    let code = error["code"] as? String ?? "", message = error["message"] as? String ?? ""
+    if code == "rate_limit_exceeded" { return .rateLimited }
+    if ["server_error", "overloaded", "service_unavailable", "timeout"].contains(where: { code.contains($0) }) { return .server(500) }
+    let param = (error["param"] as? String).map { " (\($0))" } ?? ""
+    let what = [code.isEmpty ? nil : code + param, message.isEmpty ? nil : message].compactMap { $0 }
+    return .badRequest("The answer failed" + (what.isEmpty ? "" : ": " + what.joined(separator: ": ")))
 }

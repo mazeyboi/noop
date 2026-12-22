@@ -1,0 +1,207 @@
+# The foods people actually log, under the names they use. Search shows these before the full tables.
+# Name | where the numbers come from | one portion | its grams | other words that find it
+#   f:ID   = Frida (frida_foods.json)     u:Name = USDA (generic_foods.json), the exact name there
+# Order matters: with an equal match, the higher line is shown first. A test checks that every line resolves.
+Egg | u:Egg, whole, raw, fresh | 1 egg | 50 | æg, råt æg, eggs, raw egg, whole egg
+Boiled egg | u:Egg, whole, cooked, hard-boiled | 1 egg | 50 | kogt æg, egg boiled, hard-boiled egg, blødkogt æg
+Fried egg | u:Egg, whole, cooked, fried | 1 egg | 46 | spejlæg, stegt æg, egg fried
+Scrambled eggs | u:Egg, whole, cooked, scrambled | 2 eggs | 122 | røræg, egg scrambled
+Omelette | u:Egg, whole, cooked, omelet | 2 eggs | 122 | omelet, æggekage, egg omelette
+Egg white | f:215 | 1 egg white | 33 | æggehvide, hvide
+Egg yolk | f:1230 | 1 yolk | 17 | æggeblomme, blomme
+Milk, skimmed | f:1049 | 1 glass | 200 | skummetmælk, mælk, skim milk
+Milk, 0.5 % | f:1066 | 1 glass | 200 | minimælk, mælk, low fat milk
+Milk, 1.5 % | f:1154 | 1 glass | 200 | letmælk, mælk, semi-skimmed milk
+Milk, whole | f:1266 | 1 glass | 200 | sødmælk, mælk, full fat milk
+Chocolate milk | f:1107 | 1 glass | 200 | kakaomælk, cocoa, kakao, matilde
+Buttermilk | f:32 | 1 glass | 200 | kærnemælk
+Oat milk | f:1701 | 1 glass | 200 | havredrik, havremælk, oat drink
+Almond milk | f:1798 | 1 glass | 200 | mandeldrik, mandelmælk, almond drink
+Soy milk | f:1702 | 1 glass | 200 | sojadrik, sojamælk, soy drink
+Skyr | f:1693 | 1 bowl | 200 | skyr natural, plain skyr
+Yoghurt, plain | f:12 | 1 bowl | 200 | yogurt, yoghurt naturel, natural yoghurt
+Yoghurt, low fat | f:1597 | 1 bowl | 200 | yogurt, letyoghurt, yoghurt 1.5 %
+Greek yoghurt, 10 % | f:1764 | 1 bowl | 200 | græsk yoghurt, greek yogurt, tyrkisk yoghurt
+Greek yoghurt, 2 % | f:1765 | 1 bowl | 200 | græsk yoghurt, greek yogurt
+Yoghurt with fruit | f:1169 | 1 bowl | 200 | frugtyoghurt, fruit yogurt
+Quark | f:307 | 1 bowl | 150 | kvark
+Cottage cheese | f:1679 | 1 portion | 100 | hytteost
+Cheese, sliced 45+ | f:1779 | 1 slice | 20 | cheese, ost, skiveost, danbo, gul ost
+Cheese, sliced 30+ | f:1274 | 1 slice | 20 | cheese, ost, skiveost, light cheese, mellemlagret
+Mozzarella | f:97 | 1 ball | 125 | mozzarella cheese, cheese, ost
+Grated cheese | f:1768 | 1 handful | 30 | revet ost, pizza cheese, cheese, ost
+Cheddar | f:321 | 1 slice | 20 | cheddar cheese, cheese, ost
+Feta | f:73 | 1 portion | 50 | feta cheese, salatost, cheese, ost
+Parmesan | f:309 | 1 tablespoon | 7 | parmesan cheese, parmesanost, cheese, ost
+Cream cheese | f:1215 | 1 portion | 25 | flødeost, philadelphia, cheese, ost
+Brie | f:1228 | 1 portion | 30 | brie cheese, cheese, ost
+Cream | f:1174 | 100 ml | 100 | piskefløde, whipping cream, fløde
+Cooking cream | f:483 | 100 ml | 100 | madlavningsfløde, fløde, cream 13 %
+Crème fraîche, 18 % | f:671 | 1 tablespoon | 20 | creme fraiche, cremefraiche, sour cream
+Crème fraîche, 9 % | f:300 | 1 tablespoon | 20 | creme fraiche, cremefraiche, sour cream
+Butter | f:1052 | 1 teaspoon | 5 | smør, salted butter
+Spreadable butter | f:986 | 1 teaspoon | 5 | kærgården, blandingsprodukt, butter spread
+Margarine | f:1032 | 1 teaspoon | 5 | plantemargarine
+Olive oil | f:1467 | 1 tablespoon | 14 | olivenolie, oil, olie
+Rapeseed oil | f:1483 | 1 tablespoon | 14 | rapsolie, canola oil, oil, olie
+Rice, boiled | u:Rice, white, long-grain, regular, enriched, cooked | 1 portion | 150 | rice, ris, cooked rice, kogte ris, white rice, hvide ris, jasmine rice, basmati
+Rice, dry | f:1252 | 1 portion | 60 | rice, ris, uncooked rice, raw rice, tørre ris, white rice
+Brown rice, boiled | u:Rice, brown, medium-grain, cooked (Includes foods for USDA's Food Distribution Program) | 1 portion | 150 | brune ris, fuldkornsris, cooked brown rice
+Pasta, boiled | f:1296 | 1 portion | 200 | pasta, spaghetti, macaroni, penne, cooked pasta, kogt pasta
+Pasta, dry | f:305 | 1 portion | 75 | pasta, spaghetti, macaroni, penne, uncooked pasta, tør pasta
+Noodles, boiled | u:Noodles, egg, cooked, unenriched, with added salt | 1 portion | 200 | noodles, nudler, egg noodles, ægnudler
+Couscous, cooked | u:Couscous, cooked | 1 portion | 150 | couscous
+Bulgur, cooked | u:Bulgur, cooked | 1 portion | 150 | bulgur
+Quinoa, cooked | u:Quinoa, cooked | 1 portion | 150 | quinoa
+Rolled oats | f:59 | 1 portion | 40 | oats, havregryn, oatmeal dry, oat flakes, havre
+Porridge | u:Cereals, oats, regular and quick, unenriched, cooked with water (includes boiling and microwaving), without salt | 1 bowl | 250 | oatmeal, havregrød, oat porridge, grød
+Muesli | f:396 | 1 bowl | 50 | müsli, mysli, granola
+Corn flakes | f:395 | 1 bowl | 30 | cornflakes, cereal, morgenmad
+Rye bread | f:1671 | 1 slice | 50 | rugbrød, bread, brød, dark bread, kernerugbrød
+White bread | f:676 | 1 slice | 30 | bread, brød, franskbrød, hvidt brød, toast
+Wholemeal bread | f:672 | 1 slice | 35 | bread, brød, fuldkornsbrød, grovbrød, whole wheat bread
+Bread roll | f:956 | 1 roll | 60 | bolle, rundstykke, roll, bun, bread, brød
+Crispbread | f:375 | 1 piece | 10 | knækbrød
+Pita bread | f:1704 | 1 pita | 60 | pitabrød, bread, brød
+Tortilla wrap | u:Tortillas, ready-to-bake or -fry, flour, shelf stable | 1 wrap | 60 | wrap, tortilla, flour tortilla
+Bagel | u:Bagels, plain, unenriched, with calcium propionate (includes onion, poppy, sesame) | 1 bagel | 90 | plain bagel
+Croissant | f:223 | 1 croissant | 60 | butter croissant
+Cinnamon roll | u:Cinnamon buns, frosted (includes honey buns) | 1 roll | 90 | kanelsnegl, kanelsnurre, cinnamon bun, snail
+Pancakes | u:Pancakes, plain, prepared from recipe | 1 pancake | 50 | pandekager, pandekage
+Rice cake | f:1748 | 1 rice cake | 8 | riskiks, rice cakes
+Chicken breast, raw | u:Chicken, broilers or fryers, breast, skinless, boneless, meat only, with added solution, raw | 1 breast | 150 | chicken, kylling, kyllingebryst, kyllingefilet, chicken fillet, chicken breast
+Chicken breast, cooked | u:Chicken, broilers or fryers, breast, meat only, cooked, roasted | 1 breast | 120 | chicken, kylling, kyllingebryst, stegt kylling, fried chicken breast, grilled chicken, chicken breast
+Chicken thigh, cooked | u:Chicken, broilers or fryers, thigh, meat only, cooked, roasted | 1 thigh | 80 | chicken, kylling, kyllingelår, overlår
+Minced chicken, raw | f:1740 | 1 portion | 125 | hakket kylling, chicken mince, ground chicken
+Chicken, sliced | f:754 | 1 slice | 10 | kyllingepålæg, kyllingebryst pålæg, cold cuts, pålæg
+Chicken nuggets | f:1645 | 6 pieces | 100 | nuggets, kyllingenuggets
+Minced beef 5-10 %, raw | f:1611 | 1 portion | 125 | hakket oksekød, minced beef, ground beef, beef mince, beef, oksekød
+Minced beef 10-15 %, raw | u:Beef, ground, 85% lean meat / 15% fat, raw (Includes foods for USDA's Food Distribution Program) | 1 portion | 125 | hakket oksekød, minced beef, ground beef, beef mince, beef, oksekød
+Minced beef, fried | u:Beef, ground, 90% lean meat / 10% fat, crumbles, cooked, pan-browned | 1 portion | 100 | stegt hakket oksekød, minced beef cooked, ground beef cooked, beef, oksekød
+Steak, raw | f:871 | 1 steak | 200 | bøf, beef steak, oksekød, beef, oksebøf, striploin
+Ribeye, raw | f:1795 | 1 steak | 200 | entrecote, beef, oksekød, steak, rib eye
+Roast beef, sliced | f:828 | 1 slice | 15 | roastbeef, pålæg, cold cuts
+Minced pork, raw | f:945 | 1 portion | 125 | hakket grisekød, hakket svinekød, pork mince, ground pork, pork, svinekød
+Pork tenderloin, raw | f:771 | 1 portion | 150 | svinemørbrad, mørbrad, pork, svinekød
+Ham, sliced | f:693 | 1 slice | 15 | ham, skinke, kogt skinke, pålæg, cold cuts
+Bacon, raw | f:1137 | 2 slices | 40 | bacon, bacon slices
+Liver pâté | f:1010 | 1 portion | 25 | leverpostej, liver pate, pålæg
+Salami | f:358 | 3 slices | 15 | spegepølse, pålæg, cold cuts
+Frankfurter | u:Frankfurter, beef, heated | 1 sausage | 60 | sausage, pølse, wienerpølse, hot dog sausage
+Meatballs | f:597 | 3 pieces | 120 | frikadeller, kødboller, meat balls
+Turkey, sliced | f:729 | 1 slice | 15 | kalkun, kalkunpålæg, turkey breast, pålæg
+Salmon, raw | f:1658 | 1 fillet | 125 | laks, salmon fillet, laksefilet, fish, fisk
+Salmon, cooked | u:Fish, salmon, Atlantic, farmed, cooked, dry heat | 1 fillet | 110 | laks, bagt laks, baked salmon, ovnbagt laks, fish, fisk
+Smoked salmon | f:1552 | 1 slice | 25 | røget laks, laks, salmon smoked
+Tuna in water | f:825 | 1 can, drained | 120 | tun, tuna, canned tuna, tun i vand, dåsetun
+Tuna in oil | f:1088 | 1 can, drained | 120 | tun, tuna, canned tuna, tun i olie
+Cod, raw | f:72 | 1 fillet | 150 | torsk, fish, fisk
+Cod, boiled | f:562 | 1 fillet | 130 | torsk, kogt torsk, cooked cod, fish, fisk
+Mackerel in tomato | f:960 | 1 portion | 60 | makrel i tomat, makrel, mackerel, pålæg
+Shrimp, boiled | f:518 | 1 portion | 100 | rejer, prawns, shrimps, cooked shrimp
+Fish fingers | f:1657 | 3 pieces | 90 | fiskefingre, fish sticks
+Tofu | f:272 | 1 portion | 100 | soy bean curd
+Banana | f:3 | 1 banana | 120 | banan, bananas
+Apple | f:2 | 1 apple | 150 | æble, apples, æbler
+Orange | f:70 | 1 orange | 150 | appelsin, oranges, appelsiner
+Clementine | u:Clementines, raw | 1 clementine | 74 | mandarin, klementin, clementiner
+Pear | f:9 | 1 pear | 150 | pære, pears, pærer
+Grapes | f:54 | 1 handful | 80 | vindruer, druer, grape
+Strawberries | f:1 | 1 handful | 100 | jordbær, strawberry, berries, bær
+Blueberries | f:1848 | 1 handful | 75 | blåbær, blueberry, berries, bær
+Raspberries | f:1850 | 1 handful | 75 | hindbær, raspberry, berries, bær
+Frozen berries | f:1831 | 1 portion | 100 | frosne bær, mixed berries, bær
+Pineapple | f:1855 | 1 portion | 100 | ananas
+Mango | f:1859 | 1 portion | 100 | mango fresh
+Kiwi | f:1858 | 1 kiwi | 75 | kiwi fruit, kiwifrugt
+Peach | f:1853 | 1 peach | 150 | fersken, peaches
+Plum | f:1852 | 1 plum | 55 | blomme frugt, blommer, plums
+Watermelon | f:36 | 1 slice | 250 | vandmelon, melon
+Lemon | f:21 | 1 lemon | 60 | citron
+Avocado | f:616 | 1/2 avocado | 75 | avokado, guacamole
+Raisins | f:880 | 1 small box | 25 | rosiner, raisin
+Dates | f:533 | 1 date | 8 | dadler, dadel, dried dates
+Tomato | f:52 | 1 tomato | 80 | tomat, tomater, tomatoes
+Cucumber | f:388 | 1 portion | 75 | agurk
+Carrot | f:24 | 1 carrot | 75 | gulerod, gulerødder, carrots
+Bell pepper | f:38 | 1 pepper | 150 | peberfrugt, rød peber, red pepper, sweet pepper
+Lettuce | f:479 | 1 portion | 40 | salat, icebergsalat, iceberg
+Spinach | f:50 | 1 handful | 30 | spinat
+Broccoli | f:17 | 1 portion | 100 | broccoli raw
+Broccoli, boiled | f:914 | 1 portion | 100 | kogt broccoli, cooked broccoli
+Cauliflower | f:14 | 1 portion | 100 | blomkål
+Cabbage | f:26 | 1 portion | 100 | hvidkål, kål
+Onion | f:716 | 1 onion | 100 | løg, onions
+Garlic | f:205 | 1 clove | 3 | hvidløg
+Mushrooms | f:961 | 1 portion | 75 | champignon, svampe, mushroom
+Courgette | f:56 | 1/2 courgette | 125 | squash, zucchini
+Peas | f:1821 | 1 portion | 75 | ærter, green peas, frozen peas
+Sweetcorn | f:1164 | 1 portion | 75 | majs, corn, canned corn
+Green beans | f:764 | 1 portion | 100 | grønne bønner, haricots verts, beans
+Potatoes, boiled | f:801 | 1 portion | 200 | potato, kartofler, kartoffel, kogte kartofler, boiled potato, potatoes
+Potatoes, raw | f:4 | 1 potato | 80 | potato, kartofler, kartoffel, raw potato, potatoes
+Baked potato | u:Potatoes, baked, flesh and skin, without salt | 1 potato | 200 | bagt kartoffel, potato baked, bagekartoffel, ovnkartofler, roast potatoes
+Mashed potatoes | u:Potatoes, mashed, home-prepared, whole milk and butter added | 1 portion | 200 | kartoffelmos, mos, potato mash
+French fries | u:Fast foods, potato, french fried in vegetable oil | 1 portion | 120 | pommes frites, fritter, chips, fries, pomfritter
+Sweet potato, baked | u:Sweet potato, cooked, baked in skin, flesh, without salt | 1 portion | 150 | sød kartoffel, søde kartofler, sweet potatoes
+Chickpeas | f:1812 | 1 portion | 100 | kikærter, canned chickpeas
+Kidney beans | f:1810 | 1 portion | 100 | kidneybønner, red beans, beans, bønner
+Black beans | f:1814 | 1 portion | 100 | sorte bønner, beans, bønner
+Baked beans | f:1808 | 1 portion | 150 | beans in tomato sauce, bønner i tomat, beans
+Lentils, dry | f:1799 | 1 portion | 60 | linser, red lentils, røde linser
+Edamame | f:1806 | 1 portion | 75 | soybeans, sojabønner
+Hummus | u:Hummus, commercial | 1 tablespoon | 20 | houmous
+Falafel | u:Falafel, home-prepared | 3 pieces | 51 | falafler
+Almonds | f:35 | 1 handful | 25 | mandler, almond, nuts, nødder
+Walnuts | f:647 | 1 handful | 25 | valnødder, walnut, nuts, nødder
+Cashews | f:815 | 1 handful | 25 | cashewnødder, cashew nuts, nuts, nødder
+Hazelnuts | f:302 | 1 handful | 25 | hasselnødder, hazelnut, nuts, nødder
+Peanuts | f:150 | 1 handful | 25 | jordnødder, peanut, nuts, nødder
+Peanut butter | f:1162 | 1 tablespoon | 16 | jordnøddesmør, peanutbutter
+Chia seeds | f:1728 | 1 tablespoon | 12 | chiafrø
+Whey protein powder | f:1747 | 1 scoop | 30 | protein powder, proteinpulver, protein shake, whey, protein
+Coffee | u:Beverages, coffee, brewed, prepared with tap water | 1 cup | 240 | kaffe, black coffee, filterkaffe
+Espresso | u:Beverages, coffee, brewed, espresso, restaurant-prepared | 1 shot | 30 | espresso shot
+Tea | u:Beverages, tea, black, brewed, prepared with tap water | 1 cup | 240 | te, black tea, green tea
+Water | f:1860 | 1 glass | 250 | vand
+Cola | u:Beverages, carbonated, cola, regular | 1 can | 330 | coca-cola, coke, pepsi, sodavand, soft drink, soda
+Cola zero | u:Beverages, carbonated, low calorie, cola or pepper-type, with aspartame, contains caffeine | 1 can | 330 | coke zero, diet coke, pepsi max, sodavand light, sugar-free soda, diet soda
+Soft drink | f:1889 | 1 can | 330 | sodavand, soda, fanta, sprite
+Energy drink | f:2384 | 1 can | 250 | energidrik, red bull, monster
+Energy drink, sugar free | f:2385 | 1 can | 250 | energidrik, monster ultra, red bull sugarfree
+Orange juice | f:1863 | 1 glass | 200 | appelsinjuice, juice
+Apple juice | f:1866 | 1 glass | 200 | æblejuice, juice
+Smoothie | f:1872 | 1 glass | 250 | fruit smoothie, frugtsmoothie
+Beer | f:1905 | 1 can | 330 | øl, pilsner, lager
+Beer, alcohol free | f:1910 | 1 can | 330 | alkoholfri øl, non-alcoholic beer
+Red wine | f:213 | 1 glass | 150 | rødvin, wine, vin
+White wine | f:167 | 1 glass | 150 | hvidvin, wine, vin
+Pizza | f:1646 | 1 slice | 120 | pizza margherita, cheese pizza
+Burger | f:1619 | 1 burger | 220 | cheeseburger, hamburger
+Hot dog | f:1641 | 1 hot dog | 150 | hotdog, pølse i brød
+Sushi | f:1975 | 8 pieces | 240 | sushi rolls
+Lasagne | u:Lasagna with meat sauce, frozen, prepared | 1 portion | 300 | lasagna
+Potato crisps | f:839 | 1 bowl | 50 | chips, crisps, franske kartofler
+Popcorn | f:386 | 1 bowl | 50 | popcorn, mikropopcorn
+Milk chocolate | f:675 | 4 squares | 25 | chocolate, chokolade, mælkechokolade
+Dark chocolate | f:1022 | 4 squares | 25 | chocolate, chokolade, mørk chokolade
+Sweets | f:1118 | 1 handful | 50 | slik, candy, vingummi, wine gums, gummies
+Liquorice | f:1065 | 1 handful | 30 | lakrids, licorice
+Vanilla ice cream | f:1930 | 1 scoop | 60 | is, ice cream, vaniljeis
+Chocolate ice cream | f:1921 | 1 scoop | 60 | is, ice cream, chokoladeis
+Cookie | f:1574 | 1 cookie | 30 | cookies, småkage, chocolate chip cookie
+Digestive biscuit | f:1115 | 1 biscuit | 15 | kiks, digestive, biscuits
+Muesli bar | f:1591 | 1 bar | 30 | granola bar, müslibar, cereal bar
+Chocolate cake | f:276 | 1 slice | 80 | chokoladekage, cake, kage
+Sugar | f:77 | 1 teaspoon | 4 | sukker, white sugar
+Honey | f:1176 | 1 tablespoon | 20 | honning
+Jam | f:718 | 1 tablespoon | 20 | marmelade, syltetøj, strawberry jam
+Chocolate hazelnut spread | f:393 | 1 tablespoon | 20 | nutella, nougatcreme, chocolate spread, chokoladesmør, hazelnut spread
+Ketchup | f:1262 | 1 tablespoon | 17 | tomato ketchup
+Mayonnaise | f:1964 | 1 tablespoon | 15 | mayo
+Remoulade | f:1968 | 1 tablespoon | 15 | remulade
+Mustard | f:433 | 1 teaspoon | 5 | sennep
+Pesto | f:1958 | 1 tablespoon | 15 | green pesto, basil pesto
+Soy sauce | f:92 | 1 tablespoon | 15 | sojasauce, soja
+Tomato sauce | u:Sauce, pasta, spaghetti/marinara, ready-to-serve | 1 portion | 125 | pastasauce, pasta sauce, marinara
+Chopped tomatoes | f:596 | 1/2 can | 200 | hakkede tomater, flåede tomater, canned tomatoes, dåsetomater

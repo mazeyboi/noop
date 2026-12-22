@@ -40,8 +40,13 @@ public final class KeychainSecretStore: SecretStore, @unchecked Sendable {
     }
 
     public func set(_ key: String, _ value: String?) {
-        SecItemDelete(query(key) as CFDictionary)
-        guard let value, !value.isEmpty else { return }
+        guard let value, !value.isEmpty else {
+            SecItemDelete(query(key) as CFDictionary)
+            return
+        }
+        // Never delete a working credential before we know the replacement can be stored.
+        let update = [kSecValueData as String: Data(value.utf8)]
+        guard SecItemUpdate(query(key) as CFDictionary, update as CFDictionary) == errSecItemNotFound else { return }
         var q = query(key)
         q[kSecValueData as String] = Data(value.utf8)
         q[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly

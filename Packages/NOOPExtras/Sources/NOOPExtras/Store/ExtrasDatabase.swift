@@ -115,6 +115,21 @@ public enum ExtrasDatabase {
                 t.primaryKey(["kind", "id"])
             }
         }
+        m.registerMigration("v5-web-doses") { db in
+            try db.create(table: "webDose") { t in
+                t.column("id", .text).primaryKey()
+                t.column("at", .double).notNull().indexed()
+                t.column("json", .blob).notNull()
+            }
+        }
+        m.registerMigration("v6-health-refused") { db in
+            try db.create(table: "healthRefused") { t in
+                t.column("id", .text).primaryKey()
+                t.column("version", .integer).notNull()
+                t.column("reason", .text).notNull()
+                t.column("dismissed", .boolean).notNull().defaults(to: false)
+            }
+        }
         return m
     }
 }

@@ -1,7 +1,8 @@
+import CoreFoundation
 import Foundation
 
 /// Links the foods the AI saw to foods the app knows, so calories and macros come from a food table and only
-/// the weight is a guess. Anything without a sure match keeps the AI's own numbers.
+/// the weight is a guess. Unmatched foods keep their name and the estimated weight for review.
 public enum FoodMatcher {
     static let maxCandidates = 10
 
@@ -12,32 +13,18 @@ public enum FoodMatcher {
     Answer with the JSON object only: {"picks":[0,2,-1]}, one number per food, in order.
     """
 
-    /// Foods that could be `item`: the person's own first, then the bundled table. Only foods with roughly the
-    /// energy the AI expects qualify, which keeps dry rice away from cooked rice.
+    /// Foods that could be `item`, with entries used before first. Keep preparation terms in the query.
     static func candidates(for item: FoodEstimate.Item, mine: [Food]) -> [Food] {
         guard item.grams > 0 else { return [] }
-        let expected = item.kcal / item.grams * 100
-        func plausible(_ f: Food) -> Bool { abs(f.per100.kcal - expected) <= max(30, 0.25 * expected) }
-
         let search = GenericFoods.words(item.search ?? "")
-        let names = [GenericFoods.words(item.name), search].filter { !$0.isEmpty }
-        let own = mine.filter { f in
-            let words = GenericFoods.words(f.displayName)
-            return plausible(f) && names.contains { $0.allSatisfy { w in words.contains { $0.hasPrefix(w) } } }
-        }
-        var table: [Food] = []
-        var words = search
-        while table.isEmpty, !words.isEmpty {     // "chicken breast grilled" may only exist as "chicken breast"
-            table = GenericFoods.shared.search(words.joined(separator: " "), limit: 100).filter(plausible)
-            words.removeLast()
-        }
-        let ids = Set(own.map(\.id))
-        return Array((own + table.filter { !ids.contains($0.id) }).prefix(maxCandidates))
+        let table = GenericFoods.shared.search(search.joined(separator: " "), limit: 100)
+        let used = Set(mine.map(\.id))
+        return Array((table.filter { used.contains($0.id) } + table.filter { !used.contains($0.id) }).prefix(maxCandidates))
     }
 
-    /// Never fails: without a usable answer the estimate stands as it is.
+    /// Never fails. Without a usable match, the user can choose a table entry in review.
     static func match(_ est: FoodEstimate, store: ExtrasStore, provider: FoodVisionProvider) async -> [EntryItem] {
-        let plain = est.items.map(\.entryItem)
+        let plain = est.items.map { EntryItem(name: $0.name, grams: $0.grams, nutrients: .zero).requiringFoodMatch() }
         let mine = ((try? store.favourites()) ?? []) + ((try? store.recentFoods(limit: 200)) ?? [])
         var seen = Set<String>()
         let known = mine.filter { seen.insert($0.id).inserted }
@@ -67,7 +54,12 @@ public enum FoodMatcher {
         guard let start = text.firstIndex(of: "{"), let end = text.lastIndex(of: "}"), start < end,
               let obj = try? JSONSerialization.jsonObject(with: Data(text[start...end].utf8)) as? [String: Any]
         else { return nil }
-        return (obj["picks"] as? [NSNumber])?.map(\.intValue)
+        guard let values = obj["picks"] as? [NSNumber] else { return nil }
+        let picks = values.compactMap { value -> Int? in
+            guard CFGetTypeID(value) != CFBooleanGetTypeID() else { return nil }
+            return Int(exactly: value.doubleValue)
+        }
+        return picks.count == values.count ? picks : nil
     }
 }
 

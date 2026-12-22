@@ -54,7 +54,7 @@ public final class SyncEngine: @unchecked Sendable {
     private var running = false
     private var quarantinedThisSend: [(kind: SyncKind, id: String)] = []
 
-    public init(store: ExtrasStore, api: SyncAPI?, reader: NOOPRecordSource?, photos: PhotoStore,
+    public init(store: ExtrasStore, api: SyncAPI?, reader: NOOPRecordSource? = nil, photos: PhotoStore,
                 calendar: Calendar = .current, now: @escaping () -> Date = Date.init) {
         self.store = store; self.api = api; self.reader = reader; self.photos = photos
         self.calendar = calendar; self.now = now
@@ -64,7 +64,7 @@ public final class SyncEngine: @unchecked Sendable {
         (try? store.kv(Self.lastSuccessKey)).flatMap(Double.init).map(Date.init(timeIntervalSince1970:))
     }
 
-    public func syncAll(force: Bool = false) async -> SyncReport {
+    public func syncAll(force: Bool = false, onHealthRefresh: (@Sendable () async -> Void)? = nil) async -> SyncReport {
         var report = SyncReport()
         guard lock.withLock({ () -> Bool in if running { return false }; running = true; return true }) else {
             report.skipped = true; return report
@@ -76,6 +76,9 @@ public final class SyncEngine: @unchecked Sendable {
         guard let api, let token = api.config.token, !token.isEmpty else {
             report.error = .notConfigured; return report
         }
+        // Food goes first: Soma's health reply carries the coach check-in and the corrections, and both must
+        // already see this phone's newest food (and the fix a food save just cleared).
+        var extrasError: SyncError?
         do {
             for kind in SyncKind.extras {
                 let dirty = try store.dirty(kind: kind)
@@ -84,25 +87,19 @@ public final class SyncEngine: @unchecked Sendable {
                 try store.markSynced(kind: kind, records: dirty)
                 report.sent[kind] = n
             }
-            report.photos = try await uploadPhotos(api: api)
-            if let reader {
-                for kind in SyncKind.noop where kind != .hr_minute {
-                    guard let current = try reader.records(kind: kind) else { continue }
-                    let n = try await syncLedgered(kind, current, api: api, report: &report)
-                    if n > 0 { report.sent[kind] = n }
-                }
-                let hr = try await syncHeartRate(reader, api: api, report: &report)
-                if hr > 0 { report.sent[.hr_minute] = hr }
-            }
-            report.finishedAt = now()
-            try? store.setKV(Self.lastSuccessKey, String(now().timeIntervalSince1970))
         } catch let e as SyncError {
-            report.error = e
+            extrasError = e
         } catch {
-            // a database error (most likely NOOP's schema changed under NOOPDataReader)
-            report.error = .local(String(describing: error))
+            // a database error
+            extrasError = .local(String(describing: error))
         }
-        // A newly incompatible NOOP schema or failed photo cannot block dose sync.
+        // Offline: the health phase would only time out again.
+        if extrasError == .unreachable {
+            report.healthError = .unreachable; report.error = .unreachable
+            await onHealthRefresh?()
+            return report
+        }
+        // The health phase still runs after a food failure, as before. Each phase reports its own failure.
         do {
             let pending = try store.dirtyHealth(readyOnly: true)
             var offset = 0
@@ -117,6 +114,29 @@ public final class SyncEngine: @unchecked Sendable {
             report.healthError = error
         } catch {
             report.healthError = .local(error.localizedDescription)
+        }
+        await onHealthRefresh?()
+        if report.healthError == .unreachable { report.error = .unreachable; return report }
+        if let extrasError { report.error = extrasError; return report }
+
+        do {
+            report.photos = try await uploadPhotos(api: api)
+            // The strap's data goes last: it can be large, and nothing the owner typed should wait for it.
+            if let reader {
+                for kind in SyncKind.noop where kind != .hr_minute {
+                    guard let current = try reader.records(kind: kind) else { continue }
+                    let n = try await syncLedgered(kind, current, api: api, report: &report)
+                    if n > 0 { report.sent[kind] = n }
+                }
+                let hr = try await syncHeartRate(reader, api: api, report: &report)
+                if hr > 0 { report.sent[.hr_minute] = hr }
+            }
+            report.finishedAt = now()
+            try? store.setKV(Self.lastSuccessKey, String(now().timeIntervalSince1970))
+        } catch let e as SyncError {
+            report.error = e
+        } catch {
+            report.error = .local(String(describing: error))
         }
         return report
     }

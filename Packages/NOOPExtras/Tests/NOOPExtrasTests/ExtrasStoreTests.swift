@@ -117,6 +117,20 @@ final class ExtrasStoreTests: XCTestCase {
         XCTAssertEqual(try store.dayTotals(on: day(20), calendar: cal).logged.kcal, 355)
     }
 
+    func test_items_from_two_legacy_meals_get_unique_ids() throws {
+        let json = Data(#"[{"name":"Oats","grams":60,"nutrients":{"kcal":227}},{"name":"Milk","grams":200,"nutrients":{"kcal":128}}]"#.utf8)
+        let a = try JSONDecoder().decode([EntryItem].self, from: json)
+        let b = try JSONDecoder().decode([EntryItem].self, from: json)
+        XCTAssertEqual(a[0].id, b[0].id)  // the legacy collision
+        let keep = EntryItem(id: "keep-me", name: "Egg", grams: 50, nutrients: Nutrients(kcal: 70))
+        try store.save(FoodEntry.new(at: day(20, 8), meal: .breakfast, method: .search, items: a + b + [keep]))
+        let saved = try XCTUnwrap(try store.entries(on: day(20), calendar: cal).first)
+        XCTAssertEqual(Set(saved.items.map(\.id)).count, 5)
+        XCTAssertEqual(saved.items.map(\.id).prefix(2), a.map(\.id).prefix(2))  // first occurrences untouched
+        XCTAssertEqual(saved.items.last?.id, "keep-me")
+        XCTAssertEqual(saved.items.map(\.name), ["Oats", "Milk", "Oats", "Milk", "Egg"])
+    }
+
     func test_copy_yesterdays_meal() throws {
         try store.save(logged(400, at: day(19, 8), meal: .breakfast))
         try store.save(logged(700, at: day(19, 19), meal: .dinner))
@@ -144,7 +158,8 @@ final class ExtrasStoreTests: XCTestCase {
         try store.save(e)
         let est = FoodEstimate(items: [.init(name: "pasta", grams: 250, kcal: 400)], confidence: .low, note: "n")
         let after = try XCTUnwrap(store.applyEstimate(est, to: e.id, provider: "openai", model: "m"))
-        XCTAssertEqual(after.totals.kcal, 400)
+        XCTAssertEqual(after.totals, .zero)
+        XCTAssertTrue(after.items[0].needsFoodMatch)
         XCTAssertEqual(after.status, .pending)
         XCTAssertEqual(try store.dayTotals(on: e.at).logged, .zero)
         XCTAssertEqual(after.confidence, .low)
@@ -169,7 +184,7 @@ final class ExtrasStoreTests: XCTestCase {
         XCTAssertNil(try store.kv("k"))
     }
 
-    func test_restore_replaces_everything() throws {
+    func test_restore_adds_what_is_missing_and_removes_nothing() throws {
         try store.save(logged(1, at: day(20)))
         let snap = RestoreSnapshot(
             foods: [SyncRecord(id: "f1", updatedAt: day(18), deleted: false,
@@ -179,9 +194,9 @@ final class ExtrasStoreTests: XCTestCase {
             entries: [SyncRecord(id: "e1", updatedAt: day(18), deleted: false,
                                  data: try ExtrasCodec.data(logged(222, at: day(18))))])
         try store.replaceAll(fromRestore: snap)
-        XCTAssertEqual(try store.entries(on: day(20), calendar: cal).count, 0)
+        XCTAssertEqual(try store.entries(on: day(20), calendar: cal).count, 1)   // the local row stays
         XCTAssertEqual(try store.entries(on: day(18), calendar: cal).map(\.id), ["e1"])
-        XCTAssertEqual(try store.dirty(kind: .food_entries).count, 0)
+        XCTAssertEqual(try store.dirty(kind: .food_entries).count, 1)   // only the local one still needs sending
         XCTAssertEqual(try store.recentFoods(limit: 5).count + (try store.food(id: "f1") == nil ? 0 : 1), 1)
     }
 }
